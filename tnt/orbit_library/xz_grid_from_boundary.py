@@ -643,9 +643,9 @@ def _inner_tube_boundary(
         step, init_carry, (theta_desc[2:], r_outer_desc[2:])
     )
 
-    boundin_grid = jnp.concatenate(
-        [boundin0[None], boundin1[None], boundin_rest_desc]
-    )[::-1]
+    boundin_grid = jnp.concatenate([boundin0[None], boundin1[None], boundin_rest_desc])[
+        ::-1
+    ]
     return boundin_grid, edge_final | (~found_x_final), valid_final
 
 
@@ -917,9 +917,7 @@ class XZGridFromBoundaryOrbitSampler(EnergyShellOrbitSampler):
         # once, reused for every subsequent shell -- they all share the
         # same `theta_grid`/`nI3` shape), avoids that blowup.
         @jax.jit
-        def inner_shell(
-            energy: jnp.ndarray, r_x_axis: jnp.ndarray
-        ) -> tuple:
+        def inner_shell(energy: jnp.ndarray, r_x_axis: jnp.ndarray) -> tuple:
             r_outer_grid, valid_outer = jax.vmap(
                 lambda th: _equipotential_radius(
                     potential, _xz_direction(th), energy, r_x_axis, t0
@@ -951,16 +949,23 @@ class XZGridFromBoundaryOrbitSampler(EnergyShellOrbitSampler):
                 potential, refined_r, t0
             )
             return (
-                r_outer_grid, boundin_grid, irregular_inner,
+                r_outer_grid,
+                boundin_grid,
+                irregular_inner,
                 jnp.all(valid_outer) & inner_search_valid,
-                outer_t_ceiling, outer_classify_time,
+                outer_t_ceiling,
+                outer_classify_time,
             )
 
         @jax.jit
         def per_shell(energy: jnp.ndarray, r_x_axis: jnp.ndarray) -> tuple:
             (
-                r_outer_grid, boundin_grid, irregular_inner, inner_valid,
-                outer_t_ceiling, outer_classify_time,
+                r_outer_grid,
+                boundin_grid,
+                irregular_inner,
+                inner_valid,
+                outer_t_ceiling,
+                outer_classify_time,
             ) = inner_shell(energy, r_x_axis)
             boundmid_grid, notubes, outer_search_valid = _outer_tube_boundary(
                 potential,
@@ -1002,9 +1007,7 @@ class XZGridFromBoundaryOrbitSampler(EnergyShellOrbitSampler):
                     potential, energy, theta_grid, r_floor, r_x_axis, t0, self.nI3
                 )
                 continue
-            boundin_grid, boundmid_grid, irregular, valid = per_shell(
-                energy, r_x_axis
-            )
+            boundin_grid, boundmid_grid, irregular, valid = per_shell(energy, r_x_axis)
             shell_valid[i] = valid
             if bool(irregular):
                 shell_rows[i], delegated_valid = _single_shell_ics(

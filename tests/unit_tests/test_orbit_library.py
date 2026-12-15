@@ -501,8 +501,14 @@ def _regular_shell_boundary(
         potential, rough_r, t0
     )
     boundin_grid, irregular_inner, inner_search_valid = _inner_tube_boundary(
-        potential, energy, theta_grid, r_floor, r_outer_grid,
-        inner_t_ceiling, inner_classify_time, t0,
+        potential,
+        energy,
+        theta_grid,
+        r_floor,
+        r_outer_grid,
+        inner_t_ceiling,
+        inner_classify_time,
+        t0,
     )
     assert not bool(irregular_inner)
     assert bool(inner_search_valid)
@@ -512,15 +518,29 @@ def _regular_shell_boundary(
         potential, refined_r, t0
     )
     boundmid_grid, notubes, outer_search_valid = _outer_tube_boundary(
-        potential, energy, theta_grid, boundin_grid, r_outer_grid, r_floor,
-        outer_t_ceiling, outer_classify_time, nI3, t0,
+        potential,
+        energy,
+        theta_grid,
+        boundin_grid,
+        r_outer_grid,
+        r_floor,
+        outer_t_ceiling,
+        outer_classify_time,
+        nI3,
+        t0,
     )
     assert not bool(notubes)
     assert bool(outer_search_valid)
 
     return (
-        potential, t0, energy, theta_grid, r_outer_grid,
-        boundin_grid, boundmid_grid, inner_t_ceiling,
+        potential,
+        t0,
+        energy,
+        theta_grid,
+        r_outer_grid,
+        boundin_grid,
+        boundmid_grid,
+        inner_t_ceiling,
     )
 
 
@@ -604,8 +624,14 @@ def test_minimize_tube_width_flags_an_all_infinite_objective_as_invalid(
     theta = jnp.asarray(jnp.pi / 4)
 
     best, valid = _minimize_tube_width(
-        potential, energy, theta, "x", jnp.asarray(0.2), jnp.asarray(0.8),
-        jnp.asarray(100.0), t0,
+        potential,
+        energy,
+        theta,
+        "x",
+        jnp.asarray(0.2),
+        jnp.asarray(0.8),
+        jnp.asarray(100.0),
+        t0,
     )
 
     assert jnp.isfinite(best)
@@ -621,9 +647,7 @@ def test_boundary_search_boundmid_is_strictly_bracketed_in_a_regular_shell():
     interior transition for at least one row rather than trivially
     reporting the equipotential everywhere.
     """
-    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = (
-        _regular_shell_boundary()
-    )
+    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = _regular_shell_boundary()
     assert bool(jnp.all(boundin_grid < boundmid_grid))
     assert bool(jnp.all(boundmid_grid <= r_outer_grid))
     assert bool(jnp.any(boundmid_grid < r_outer_grid))
@@ -642,8 +666,8 @@ def test_boundary_search_boundmid_is_the_equipotential_when_no_onset_is_found():
     at any row), making it a real regression case rather than a contrived
     one.
     """
-    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = (
-        _regular_shell_boundary(nE=3, shell_idx=2)
+    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = _regular_shell_boundary(
+        nE=3, shell_idx=2
     )
     assert bool(jnp.all(boundin_grid < boundmid_grid))
     assert bool(jnp.all(boundmid_grid == r_outer_grid))

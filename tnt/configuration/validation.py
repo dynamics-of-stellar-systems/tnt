@@ -434,9 +434,7 @@ def _validate_potential(potential: ConfigDict, mge_names: set[str]) -> None:
         if parameterization is not None:
             default_prior = get_default_prior(component_type, parameterization)
             if default_prior is not None:
-                default_prior_parameter_names = frozenset(
-                    default_prior.parameter_names
-                )
+                default_prior_parameter_names = frozenset(default_prior.parameter_names)
 
         if "parameters" in component:
             _validate_parameters(
@@ -746,9 +744,10 @@ def _validate_orbit_sampler(settings: ConfigDict, path: str) -> None:
     # third theta step beyond the x-axis seed to run at all (`_inner_tube_
     # boundary`'s own stages), not a restriction either of the other two
     # samplers shares.
-    if settings["type"] == "XZGridFromBoundary" and _integer(
-        settings["nI2"], f"{path}.nI2"
-    ) <= 3:
+    if (
+        settings["type"] == "XZGridFromBoundary"
+        and _integer(settings["nI2"], f"{path}.nI2") <= 3
+    ):
         raise ValueError(f"{path}.nI2 must be at least 4 for XZGridFromBoundary.")
 
 
