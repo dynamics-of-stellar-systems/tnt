@@ -70,12 +70,13 @@ def test_all_samplers_share_the_x_axis_period_in_a_triaxial_potential():
         units="galactic",
     )
     radii = np.geomspace(np.sqrt(15), 30.0, 3)
-    expected = []
+    t0 = Quantity(0.0, "Myr")
+    periods, energies = [], []
     for radius in radii:
-        acceleration = potential.acceleration(
-            Quantity(jnp.array([radius, 0.0, 0.0]), "kpc"), Quantity(0.0, "Myr")
-        ).ustrip("kpc/Myr2")[0]
-        expected.append(2 * np.pi * np.sqrt(radius / abs(float(acceleration))))
+        point = Quantity(jnp.array([radius, 0.0, 0.0]), "kpc")
+        acceleration = potential.acceleration(point, t0).ustrip("kpc/Myr2")[0]
+        periods.append(2 * np.pi * np.sqrt(radius / abs(float(acceleration))))
+        energies.append(potential.potential(point, t0).ustrip("kpc2/Myr2"))
     for kind in (
         StationaryGridOrbitSampler,
         XZGridFromOriginOrbitSampler,
@@ -90,10 +91,20 @@ def test_all_samplers_share_the_x_axis_period_in_a_triaxial_potential():
         )
         assert isinstance(sampler, EnergyShellOrbitSampler)
         starts = sampler.generate_initial_conditions(potential)
+        per_shell = sampler.nI2 * sampler.nI3
         np.testing.assert_allclose(
             starts.reference_periods.ustrip("Myr")[:, 0],
-            np.repeat(expected, 12),
+            np.repeat(periods, per_shell),
             rtol=1e-9,
+        )
+        phi = potential.potential(starts.positions[:, 0], t0).ustrip("kpc2/Myr2")
+        velocity = starts.velocities.ustrip("kpc/Myr")[:, 0]
+        launch_energy = phi + 0.5 * jnp.sum(velocity**2, axis=-1)
+        np.testing.assert_allclose(
+            launch_energy,
+            np.repeat(energies, per_shell),
+            rtol=1e-9,
+            err_msg=kind.__name__,
         )
 
 
