@@ -7,22 +7,12 @@ Only one member per bundle is supported in the first integration milestone.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Self
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 from unxt import Quantity
-
-
-@dataclass(frozen=True)
-class TrajectoryReference:
-    """A separately stored base-mass trajectory, identified by bundle/member."""
-
-    bundle_id: int
-    member_index: int
-    path: str
 
 
 class OrbitIntegrationDiagnostics(eqx.Module):
@@ -41,8 +31,7 @@ class OrbitTrajectory(eqx.Module):
     """Uniform-time samples for one orbit, kept outside ``OrbitLibrary``.
 
     Positions and velocities have shape ``(n_samples, 3)``; times have
-    shape ``(n_samples,)``. These arrays can be reduced, optionally written,
-    and released before the next orbit is integrated. Stored times include
+    shape ``(n_samples,)``. Stored times include
     both the launch and the final integration time.
     """
 
@@ -66,6 +55,35 @@ class OrbitTrajectory(eqx.Module):
             raise ValueError("Trajectory velocities must have the positions' shape.")
         if self.reference_period.shape != ():
             raise ValueError("A trajectory must have one scalar reference period.")
+
+    def rescaled(self, mass_scale: float | jax.Array) -> Self:
+        """Return the orbit for a common positive multiplier of all masses.
+
+        Use the correspondingly scaled potential for energy diagnostics.
+        The solver step counts describe the original integration.
+        """
+        scale = jnp.asarray(mass_scale)
+        if (
+            scale.ndim
+            or not jnp.issubdtype(scale.dtype, jnp.number)
+            or jnp.iscomplexobj(scale)
+        ):
+            raise ValueError("Mass scale must be a real scalar.")
+        scale = eqx.error_if(
+            scale,
+            ~jnp.isfinite(scale) | (scale <= 0),
+            "Mass scale must be finite and positive.",
+        )
+        speed = jnp.sqrt(scale)
+        return eqx.tree_at(
+            lambda t: (t.times, t.velocities, t.reference_period),
+            self,
+            (
+                self.times / speed,
+                self.velocities * speed,
+                self.reference_period / speed,
+            ),
+        )
 
     @property
     def time_weights(self) -> jax.Array:
@@ -118,19 +136,13 @@ class OrbitLibrary(eqx.Module):
     an aperture's histogram is not independently normalized to unity.
 
     Diagnostics and periods have shape ``(n_bundles, 1)``. Raw trajectory
-    arrays are deliberately absent. Optional trajectory files use the same
-    bundle IDs and member index zero, and live in separate storage.
+    arrays are deliberately absent.
     """
 
     contributions: dict[str, jax.Array]
     bundle_ids: jax.Array
     reference_periods: Quantity
     diagnostics: OrbitIntegrationDiagnostics
-
-    # Files contain base-mass trajectories; this scale specifies their
-    # velocity/time conversion when inspected alongside this library.
-    trajectories: tuple[TrajectoryReference, ...] = eqx.field(static=True, default=())
-    potential_mass_scale: float = eqx.field(static=True, default=1.0)
 
     def __check_init__(self) -> None:
         self.reference_periods.ustrip("Myr")

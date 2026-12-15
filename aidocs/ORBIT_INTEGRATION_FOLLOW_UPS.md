@@ -8,15 +8,17 @@ Updated: 2026-12-15.
   convergence question, not an assumption of identical adaptive steps.
 - Default duration is 200 reference periods. All energy-shell samplers use
   the circular period at the shell's x-axis radius. Only the boundary search
-  uses the refined tube-boundary timescale internally.
+  uses the refined tube-boundary timescale internally. DYNAMITE instead
+  uses the refined clock for both tube and stationary integrations.
+- [ ] Recheck duration and cadence convergence with TNT's shared shell
+  clock. Compare physical times and sample intervals shell by shell.
 - Support `n_dither=1` for this first implementation. Larger bundles are
   explicitly rejected until their sampling and averaging are implemented.
-- Retain per-bundle contributions and diagnostics. Save selected trajectories
-  separately, referenced by stable bundle/member IDs. Compute contributions
-  for each requested common mass scale while temporary samples are available.
-- Programmatic integration and reduction were implemented on
-  `codex/orbit-integration`, through commit `a685064`. Analytic tests and a
-  triaxial-potential reduction test pass. A subsequent controlled integrator
+- Defer assembly and optional trajectory storage until the observable
+  calculations and batching strategy are defined. The serial prototype and
+  tests remain in Git at `a208d52`. Pair each rescaled trajectory with the
+  appropriate potential and keep energy diagnostics optional.
+- A controlled integrator
   comparison now covers 70 paired runs and 120 force probes. The user chose
   `1e-9` as the configurable YAML and Python integration default on 2026-10-16,
   following the benchmark's initial explicit working recommendation of `1e-8`.
@@ -150,8 +152,8 @@ and standalone scientific figures are separate from TNT's runtime/tests.
   DYNAMITE. Keep `n_dither>1` rejected until this is complete.
 - [ ] **Production execution.** Benchmark batching and memory on realistic
   libraries. Design persistence/resume and cache invalidation explicitly if
-  needed; the selected NPZ trajectory format is diagnostic output, not a
-  checkpoint protocol. Specify failure/retry behavior without silently
+  needed. Make optional trajectory writes safe to retry after partial
+  failure and protect existing files. Specify failure behavior without silently
   replacing failed orbits.
 - [ ] **Optional integrators.** Benchmark Tsit5 as a first alternative after
   Dopri8 has a baseline. Consider fixed-step velocity Verlet separately for

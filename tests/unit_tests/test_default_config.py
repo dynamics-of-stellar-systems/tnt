@@ -3,6 +3,7 @@ from importlib.resources import files
 import yaml
 
 from tnt.numerics import DEFAULT_JAX_ENABLE_X64
+from tnt.orbit_library import OrbitIntegrationSettings
 
 
 def test_default_config_is_packaged() -> None:
@@ -55,6 +56,9 @@ def test_default_config_is_packaged() -> None:
     assert '    velocity_dispersion_method: "gaussian_fit"' in config_text
     orbit = yaml.safe_load(config_text)["orbit_library_settings"]
     assert orbit["tolerance"] == 1e-9
+    defaults = OrbitIntegrationSettings()
+    for key in ("orbital_periods", "n_stored_timesteps", "tolerance"):
+        assert orbit[key] == getattr(defaults, key)
     assert "random_seed" not in orbit
     assert "    delta_chi2_threshold:" in config_text
     assert '      mode: "fraction_of_sqrt_2n_observations"' in config_text

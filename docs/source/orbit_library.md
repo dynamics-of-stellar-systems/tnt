@@ -5,10 +5,9 @@ get integrated and weighted against kinematic data as part of
 [model search](model_search.md). `orbit_library_settings.orbit_sampler.type`
 names one of three registered samplers (`tnt.orbit_library`).
 
-This part of TNT is under active development. Orbit sampling, standalone
-single-orbit integration, and bounded-memory assembly with explicit reducers
-are implemented. Automatic observational projection and model-search wiring
-(`Potential.generate_orbit_library`) and weighting remain unfinished -- see
+TNT generates initial conditions, integrates individual orbits and evaluates
+optional energy diagnostics. Library assembly, trajectory persistence,
+observational projection and model-search wiring remain open. See
 [What's implemented today](#whats-implemented-today).
 
 ## Single-orbit integration
@@ -39,17 +38,22 @@ argument. If you have a TNT `Potential`, first convert it with
 `potential.to_galax(unit_system)`. For unwrapped coordinates of the single
 member in each bundle, use `starts.positions.ustrip("kpc")[:, 0]` and
 `starts.velocities.ustrip("kpc/Myr")[:, 0]` on the returned object.
-The boundary sampler still refines its internal search timescale at the inner
-tube boundary. Its exported integration durations therefore differ from those
-computed with the earlier refined boundary periods.
+
+TNT deliberately uses the same shell clock for all three samplers. This
+lets stationary and origin grids set their durations independently of a
+tube search. DYNAMITE uses the circular period at the inner tube boundary
+for both tube and stationary starts. TNT uses that refined clock only
+inside the boundary search. For equal period counts and identical sampling schedules,
+the ratio of TNT to DYNAMITE durations and sample spacings is
+`P(r_x) / P(r_boundary)`. Compare physical durations and sample spacings
+when interpreting the earlier matched-clock benchmarks.
 
 For duration `D`, the `N = n_stored_timesteps` samples include both endpoints,
 with spacing `D/(N-1)`. At least two samples are required. The first state
 is the launch and the last is the endpoint. Sampling is deterministic and
 requires no random key. The solver still chooses its adaptive steps independently.
 For time averages, `trajectory.time_weights` provides normalized trapezoidal
-weights. Each endpoint has half the weight of an interior sample. Reducers
-choose whether to apply these weights.
+weights. Each endpoint has half the weight of an interior sample.
 
 `Dopri8` is an 8/7 method, not DYNAMITE's DOP853; convergence rather than
 identical adaptive steps is the comparison target.
@@ -145,81 +149,15 @@ details. Sign in with the owning account to view it. The comparison source
 lives in the separate `tnt-dynamite-comparison` repository's
 `orbit-integration/` directory, on `codex/orbit-integration-comparison`.
 
-## Library assembly and optional trajectories
+## Uniform mass scaling
 
-`build_orbit_library` takes an already-built Galax potential, typed initial
-conditions, named reducer functions and integration
-settings. It integrates one orbit at a time. A reducer consumes a temporary
-`OrbitTrajectory` and returns one orbit's contribution array, without a bundle
-axis. The builder stacks those results into `OrbitLibrary.contributions` and
-retains diagnostics and reference periods. It does not retain raw trajectories.
-Reducers own their bin definitions and units and must return finite,
-consistently shaped arrays. At least one reducer is required; there is no
-placeholder observational result if concrete projection is unavailable.
-
-For example, given a Galax `potential` and an `XZGridFromBoundaryOrbitSampler`
-named `sampler`, this produces an illustrative spatial fraction per bundle:
-
-```python
-from pathlib import Path
-
-from tnt.orbit_library import OrbitIntegrationSettings, build_orbit_library
-
-starts = sampler.generate_initial_conditions(potential)
-
-def positive_x_fraction(trajectory):
-    return trajectory.time_weights @ (trajectory.positions.ustrip("kpc")[:, 0] > 0)
-
-libraries = build_orbit_library(
-    potential,
-    starts,
-    {"positive_x_fraction": positive_x_fraction},
-    OrbitIntegrationSettings(orbital_periods=200),
-    mass_scales=(1.0, 2.0),
-    trajectory_directory=Path("orbit-trajectories"),
-    save_bundle_ids=(0,),
-)
-library = libraries[1.0]
-```
-
-The illustrative fraction is not a replacement for a scientific kinematics
-projection. Concrete kinematics classes still own viewing geometry, spatial
-apertures, instrument blurring, and velocity-distribution transformations.
-Their `design_matrix` boundary will consume retained contributions rather than
-requiring all raw trajectories at once. These scientific implementations,
-their connection to `ModelIterator`, and NNLS weight solving remain deferred.
-
-The return value maps each requested positive mass scale to its library.
-For scale `s`, the same temporary positions, velocities multiplied by
-`sqrt(s)`, and times divided by `sqrt(s)` are passed to each reducer. No
-integration is repeated, and no already-binned velocity counts are rescaled.
-This requires the same spatial shape with every component's mass scaled
-together. Evaluate energy at each scale using the corresponding potential.
-
-Only requested bundle IDs are written to separate
-`bundle-<id>-member-0.npz` files. `OrbitLibrary.trajectories` contains small
-`TrajectoryReference` records with absolute paths, not coordinate arrays.
-Files always contain the base-mass trajectory; `potential_mass_scale` on each
-library states the velocity/time conversion needed to compare them with its
-contributions. Existing files are rejected before integration and exclusively
-created during writing. The builder does not load them for weight solving.
-
-The NPZ record contains times, positions, velocities, the original launch
-coordinates, and a JSON `metadata` scalar. Metadata records the intrinsic
-Cartesian frame, units, reference period, bundle/member IDs, Dopri8 settings,
-the exact Galax potential's components/constant parameters/constants, a
-potential fingerprint, solver diagnostics and the sampling convention (schema 2). Load with
-`numpy.load(path, allow_pickle=False)` and decode the metadata with `json.loads`.
-Gaussian potential metadata includes its actual quadrature `integration_order`,
-so changing force quadrature also changes the saved potential fingerprint.
-This is diagnostic output, not a resumable model-search checkpoint format.
-
-Bundle IDs are zero-based and stable. Integrating a subset preserves each
-orbit’s sampling times. No files are
-written by default. Solver failure or nonfinite reducer output raises
-`OrbitIntegrationError`; no substitute contribution is returned. A later
-failure can leave previously completed selected trajectory files on disk;
-they remain individually identified diagnostic artifacts.
+For a static potential with every mass multiplied by the same positive
+factor `s`, `trajectory.rescaled(s)` preserves positions, multiplies velocities
+by `sqrt(s)`, and divides times and the reference period by `sqrt(s)`.
+The returned diagnostics describe the original solve. For energy or any
+other potential-dependent quantity, supply the matching scaled potential.
+Scaling a trajectory alone does not change the potential passed to
+`evaluate_energy` or `evaluate_energy_drift`.
 
 ## Orbit samplers
 
@@ -321,10 +259,8 @@ is free to construct once integrated: negating every stored velocity
 component at a fixed recorded position gives another exact solution of the
 same equations of motion, with no re-integration needed. This is *not*
 generally true for a time-dependent potential (e.g. a rotating bar/pattern
-speed, not yet supported here). Construction and reduction of the reverse
-population remain unimplemented; the current builder returns only the
-supplied population, and must not be treated as a complete rotation-capable
-Schwarzschild library without this follow-up.
+speed, not yet supported here). Construction of the reverse
+population remains unimplemented.
 
 ## What's implemented today
 
@@ -334,12 +270,9 @@ and integration diagnostics. Raw trajectories are separate `OrbitTrajectory`
 objects, with explicit times, positions, velocities, and units. Initial
 conditions use `OrbitInitialConditions` and retain a size-one member axis;
 only one orbit per bundle is supported in this first integration milestone.
-The builder produces contributions through explicit reducer functions;
-concrete observational projection implementations remain separate follow-up.
 
-Library execution reduces one temporary trajectory at a time,
-optionally saves selected trajectories to separate files, and releases the raw
-samples. Aggregated contributions remain independent per fitted bundle.
+Future library assembly should compute each bundle's contributions while
+its samples are available, then release them.
 An aperture histogram must retain its fraction of the total sampled time,
 including time outside the aperture, rather than being normalized to one.
 Concrete projection formulas remain owned by the kinematics classes.

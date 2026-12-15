@@ -16,13 +16,11 @@ is signature-only scaffolding rather than a working implementation -- each
 module's own docstrings say exactly what's implemented and what still raises
 `NotImplementedError`.
 
-Standalone Dopri8 integration and bounded-memory orbit-library assembly are
-available through `tnt.orbit_library` (see [Orbit library](orbit_library.md)).
-Automatic scientific projection and weight solving are not connected to this
-model-search loop yet. Its old `OrbitLibrary.rescaled` call must be replaced
-when that wiring is implemented: the new builder calculates each requested
-mass scale's contributions before releasing temporary trajectories, rather
-than rescaling already-binned counts.
+Standalone Dopri8 integration is available through
+[`tnt.orbit_library`](orbit_library.md). Library assembly, scientific
+projection and weight solving are still pending. When connecting these
+stages, replace the placeholder `OrbitLibrary.rescaled` call with
+contributions computed at each requested mass scale before binning.
 
 ## The loop
 

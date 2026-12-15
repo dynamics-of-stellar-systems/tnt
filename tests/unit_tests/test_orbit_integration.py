@@ -320,3 +320,36 @@ def test_invalid_reference_period_is_rejected(bad_period):
             Quantity(bad_period, "Myr"),
             OrbitIntegrationSettings(n_stored_timesteps=5),
         )
+
+
+def test_rescaled_trajectory_matches_direct_solve_in_four_times_the_mass():
+    def solve(scale):
+        potential = gp.PlummerPotential(
+            m_tot=Quantity(scale * 1e10, "Msun"),
+            r_s=Quantity(1.0, "kpc"),
+            units="galactic",
+        )
+        trajectory = integrate_orbit(
+            potential,
+            Quantity([2.0, 0.0, 0.3], "kpc"),
+            Quantity([0.0, 0.05 * np.sqrt(scale), 0.0], "kpc/Myr"),
+            Quantity(30.0 / np.sqrt(scale), "Myr"),
+            OrbitIntegrationSettings(
+                orbital_periods=3, n_stored_timesteps=300, tolerance=1e-10
+            ),
+        )
+        assert bool(trajectory.diagnostics.successful)
+        return potential, trajectory
+
+    _, base = solve(1.0)
+    potential, direct = solve(4.0)
+    scaled = jax.jit(lambda s: base.rescaled(s))(jnp.asarray(4.0))
+    for field in ("positions", "velocities", "times", "reference_period"):
+        target = getattr(direct, field)
+        np.testing.assert_allclose(
+            getattr(scaled, field).ustrip(target.unit), target.value, atol=1e-9
+        )
+    assert float(evaluate_energy_drift(potential, scaled).max()) < 1e-8
+    for invalid in (0.0, -1.0, np.inf, np.nan):
+        with pytest.raises(eqx.EquinoxRuntimeError, match="finite and positive"):
+            base.rescaled(invalid)

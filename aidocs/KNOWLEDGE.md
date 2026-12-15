@@ -96,8 +96,8 @@
   `AbstractOrbitDithering` contracts and the
   `build_orbit_sampler`/`build_orbit_dithering` entry points
   in `base.py`; retained/transient data contracts in `data.py`; single-orbit
-  Dopri8 integration in `integration.py`; bounded-memory reduction and optional
-  trajectory output in `library.py`; equipotential-search and launch-point
+  Dopri8 integration in `integration.py`; optional energy checks in
+  `diagnostics.py`; equipotential-search and launch-point
   numerics shared across
   samplers in `common.py`; and one concrete `AbstractOrbitSampler` per
   sibling module (`stationary_grid.py`, `xz_grid_from_origin.py`,
@@ -186,21 +186,13 @@
   TNT first): Galax can create float32 constants at import, and later enabling
   x64 does not promote them. This can cause apparent integration phase errors
   when an analytic reference multiplies constants at different precision.
-- `build_orbit_library` is the eager, programmatic execution entry point:
-  it reduces one temporary trajectory at a time through explicit named JAX
-  reducers and returns a mass-scale-to-`OrbitLibrary` mapping. Each requested
-  scale is reduced from scaled samples before those samples are released;
-  no velocity-count rebinning approximation or second integration is used.
-  Sampling is deterministic. Reducers can use `trajectory.time_weights` for
-  trapezoidal averaging.
-  Selected base-mass trajectories can be saved separately as NPZ files with
-  JSON metadata (units, actual potential/parameters/constants, fingerprint,
-  initial state, reference clock, sampling convention, integration settings/diagnostics).
-  Libraries hold only `TrajectoryReference` records and their own
-  `potential_mass_scale`. Existing files are not overwritten. Failed orbits
-  and nonfinite contributions raise `OrbitIntegrationError`. This does not
-  implement reverse populations, scientific kinematics reducers, automatic
-  `Potential.generate_orbit_library`/`ModelIterator` wiring, or weight solving.
+- `OrbitTrajectory.rescaled(s)` applies a common mass multiplier to the
+  orbit. Pair the result with the scaled potential for energy diagnostics.
+  Assembly, observational contributions and optional trajectory storage are
+  deferred. The serial prototype is available at
+  `a208d52:tnt/orbit_library/library.py`. Its callback omitted the mass scale
+  and failed builds could leave partial output. Address both when designing
+  batched observables. Keep the default path free of trajectory writes.
 
 - Three implemented samplers, each producing one start-space population,
   composable rather than bundled into one combined sampler:

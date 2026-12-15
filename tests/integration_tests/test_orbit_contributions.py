@@ -10,10 +10,9 @@ import numpy as np
 from unxt import Quantity
 
 from tnt.orbit_library import (
-    OrbitInitialConditions,
     OrbitIntegrationSettings,
-    build_orbit_library,
     evaluate_energy_drift,
+    integrate_orbit,
 )
 
 
@@ -46,34 +45,19 @@ def test_nested_mge_like_potential_integrates_into_normalized_radial_fractions()
         },
         units="galactic",
     )
-    starts = OrbitInitialConditions(
-        positions=Quantity(jnp.array([[[1.0, 0.2, 0.1]]]), "kpc"),
-        velocities=Quantity(jnp.array([[[0.0, 0.1, 0.0]]]), "kpc/Myr"),
-        reference_periods=Quantity(jnp.array([[10.0]]), "Myr"),
-        bundle_ids=jnp.array([0]),
-    )
-
-    def radial_fractions(trajectory):
-        radii = jnp.linalg.norm(trajectory.positions.ustrip("kpc"), axis=-1)
-        counts, _ = jnp.histogram(
-            radii,
-            jnp.array([0.0, 0.5, 1.0, 2.0, jnp.inf]),
-            weights=trajectory.time_weights,
-        )
-        return counts
-
-    library = build_orbit_library(
+    trajectory = integrate_orbit(
         potential,
-        starts,
-        {
-            "radial_fractions": radial_fractions,
-            "energy": lambda t: evaluate_energy_drift(potential, t).max(),
-        },
+        Quantity([1.0, 0.2, 0.1], "kpc"),
+        Quantity([0.0, 0.1, 0.0], "kpc/Myr"),
+        Quantity(10.0, "Myr"),
         OrbitIntegrationSettings(
             orbital_periods=1, n_stored_timesteps=128, tolerance=1e-9
         ),
-    )[1.0]
-    assert bool(jnp.all(library.diagnostics.successful))
-    assert float(library.contributions["energy"][0]) < 1e-6
-    assert library.contributions["radial_fractions"].shape == (1, 4)
-    np.testing.assert_allclose(library.contributions["radial_fractions"].sum(), 1.0)
+    )
+    assert bool(trajectory.diagnostics.successful)
+    assert float(evaluate_energy_drift(potential, trajectory).max()) < 1e-6
+    radii = jnp.linalg.norm(trajectory.positions.ustrip("kpc"), axis=-1)
+    fractions, _ = jnp.histogram(
+        radii, jnp.array([0.0, 0.5, 1.0, 2.0, jnp.inf]), weights=trajectory.time_weights
+    )
+    np.testing.assert_allclose(fractions.sum(), 1.0)

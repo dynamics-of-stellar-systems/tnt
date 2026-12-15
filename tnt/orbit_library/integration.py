@@ -21,10 +21,6 @@ from tnt.orbit_library.data import OrbitIntegrationDiagnostics, OrbitTrajectory
 from tnt.validation import _integer, _positive_number
 
 
-class OrbitIntegrationError(RuntimeError):
-    """An orbit could not be integrated into a usable trajectory."""
-
-
 class OrbitIntegrationSettings(eqx.Module):
     """Static compilation settings for one Dopri8 solve.
 
@@ -106,8 +102,7 @@ def integrate_orbit(
 
     A failed solver returns diagnostics
     with ``successful=False``; its samples must not be used. Invalid inputs
-    raise explicitly, including under JIT. Production orchestration raises
-    ``OrbitIntegrationError`` on unsuccessful diagnostics. The numerical
+    raise explicitly, including under JIT. The numerical
     kernel supports differentiation with fixed sample count and settings;
     this does not make hard histogram binning differentiable.
     """

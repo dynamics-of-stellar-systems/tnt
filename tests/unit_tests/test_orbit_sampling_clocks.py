@@ -69,23 +69,31 @@ def test_all_samplers_share_the_x_axis_period_in_a_triaxial_potential():
         q2=0.6,
         units="galactic",
     )
-    radius = float(np.sqrt(15))
-    acceleration = potential.acceleration(
-        Quantity(jnp.array([radius, 0.0, 0.0]), "kpc"), Quantity(0.0, "Myr")
-    ).ustrip("kpc/Myr2")[0]
-    expected = 2 * jnp.pi * jnp.sqrt(radius / jnp.abs(acceleration))
+    radii = np.geomspace(np.sqrt(15), 30.0, 3)
+    expected = []
+    for radius in radii:
+        acceleration = potential.acceleration(
+            Quantity(jnp.array([radius, 0.0, 0.0]), "kpc"), Quantity(0.0, "Myr")
+        ).ustrip("kpc/Myr2")[0]
+        expected.append(2 * np.pi * np.sqrt(radius / abs(float(acceleration))))
     for kind in (
         StationaryGridOrbitSampler,
         XZGridFromOriginOrbitSampler,
         XZGridFromBoundaryOrbitSampler,
     ):
         sampler = kind(
-            rmin=Quantity(radius, "kpc"), rmax=Quantity(30.0, "kpc"), nE=1, nI2=4, nI3=3
+            rmin=Quantity(radii[0], "kpc"),
+            rmax=Quantity(30.0, "kpc"),
+            nE=3,
+            nI2=4,
+            nI3=3,
         )
         assert isinstance(sampler, EnergyShellOrbitSampler)
         starts = sampler.generate_initial_conditions(potential)
         np.testing.assert_allclose(
-            starts.reference_periods.ustrip("Myr"), expected, rtol=1e-9
+            starts.reference_periods.ustrip("Myr")[:, 0],
+            np.repeat(expected, 12),
+            rtol=1e-9,
         )
 
 
