@@ -1,12 +1,13 @@
-# PR #96 (provisional): orbit dithering audit
+# PR #97: orbit dithering audit
 
 Date: 2026-12-15. Reviewed by Claude for Prash.
 
-No PR exists yet for this branch (`codex/orbit-dithering`, head
-`049f6fd34c5233e5bb7ec815855d2eac7580c997`, base `main` at
-`7b9f42aa03e79b0dec0b3a86c0e49548bd8b3e70` — this branch is current with
-`main`, no rebase needed). The filename uses the next sequential PR number
-as a placeholder; rename it once the PR is opened.
+PR: https://github.com/dynamics-of-stellar-systems/tnt/pull/97
+
+Branch: `codex/orbit-dithering`. Head at review time:
+`049f6fd34c5233e5bb7ec815855d2eac7580c997`. Base: `main` at
+`7b9f42aa03e79b0dec0b3a86c0e49548bd8b3e70` (this branch was current with
+`main`, no rebase needed).
 
 **Update 2026-12-15 (re-review): see the "Re-review: follow-up commit
 10f3699" section below. All findings from the original review are now
