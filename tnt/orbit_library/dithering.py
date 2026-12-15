@@ -127,7 +127,10 @@ class OrbitDithering(eqx.Module):
                 "Could not bracket a physical circular orbit for every IC."
             )
         scales = jnp.repeat(jnp.stack((radii, speeds), axis=-1), 3, axis=-1)
-        offsets = self.epsilon * scales[:, None, :] * support_points(self.K)
+        directions = support_points(self.K)
+        if not jax.config.x64_enabled:
+            directions = directions.astype(scales.dtype)
+        offsets = self.epsilon * scales[:, None, :] * directions
         return jnp.concatenate((originals, originals + offsets), axis=1)
 
 
