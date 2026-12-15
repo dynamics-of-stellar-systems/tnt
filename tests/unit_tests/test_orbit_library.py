@@ -127,13 +127,13 @@ def test_equipotential_radius_accepts_a_zero_energy_shell():
     assert jnp.isclose(r0, 0.8)
 
 
-def test_generate_ics_raises_when_the_equipotential_search_fails():
+def test_generate_initial_conditions_raises_when_the_equipotential_search_fails():
     potential = _extremely_flattened_potential()
     sampler = StationaryGridOrbitSampler(
         rmin=Quantity(0.5, "kpc"), rmax=Quantity(2.0, "kpc"), nE=2, nI2=4, nI3=4
     )
     with pytest.raises(EquipotentialSearchError):
-        sampler.generate_ics(potential)
+        sampler.generate_initial_conditions(potential)
 
 
 def _sampler(nE: int = 3, nI2: int = 4, nI3: int = 4) -> StationaryGridOrbitSampler:
@@ -240,16 +240,16 @@ def test_n_bundles_is_the_full_energy_angle_grid():
 
 def test_box_orbits_start_from_rest():
     sampler = _sampler()
-    ics = sampler.generate_ics(_nfw_potential())
-    assert ics.shape == (sampler.n_bundles(), 6)
-    assert bool(jnp.all(ics[:, 3:] == 0.0))
+    ics = sampler.generate_initial_conditions(_nfw_potential())
+    assert ics.positions.shape == ics.velocities.shape == (sampler.n_bundles(), 1, 3)
+    assert bool(jnp.all(ics.velocities.ustrip("kpc/Myr")[:, 0] == 0.0))
 
 
 def test_box_orbits_land_on_the_equipotential_sphere():
     """For a spherical potential, every bundle in a shell lands at the same radius."""
     sampler = _sampler(nE=4, nI2=3, nI3=3)
-    ics = sampler.generate_ics(_nfw_potential())
-    r = jnp.linalg.norm(ics[:, :3], axis=-1)
+    ics = sampler.generate_initial_conditions(_nfw_potential())
+    r = jnp.linalg.norm(ics.positions.ustrip("kpc")[:, 0], axis=-1)
     shells = r.reshape(sampler.nE, sampler.nI2 * sampler.nI3)
     for shell in shells:
         assert float(jnp.max(shell) - jnp.min(shell)) < 1e-8
@@ -261,8 +261,8 @@ def test_box_orbits_land_on_the_equipotential_surface_when_flattened():
     """
     sampler = _sampler(nE=3, nI2=4, nI3=4)
     potential = _flattened_potential()
-    ics = sampler.generate_ics(potential)
-    position = ics[:, :3]
+    ics = sampler.generate_initial_conditions(potential)
+    position = ics.positions.ustrip("kpc")[:, 0]
     r = jnp.linalg.norm(position, axis=-1)
     r_shells = r.reshape(sampler.nE, sampler.nI2 * sampler.nI3)
     for shell in r_shells:
@@ -278,8 +278,8 @@ def test_box_orbits_land_on_the_equipotential_surface_when_flattened():
 def test_angular_grid_is_open_and_bin_centred():
     """theta/phi never land exactly on 0 or pi/2 -- both degenerate."""
     sampler = _sampler(nE=1, nI2=4, nI3=4)
-    ics = sampler.generate_ics(_nfw_potential())
-    position = ics[:, :3]
+    ics = sampler.generate_initial_conditions(_nfw_potential())
+    position = ics.positions.ustrip("kpc")[:, 0]
     r = jnp.linalg.norm(position, axis=-1)
     theta = jnp.arccos(position[:, 2] / r)
     phi = jnp.arctan2(position[:, 1], position[:, 0])
@@ -290,8 +290,8 @@ def test_angular_grid_is_open_and_bin_centred():
 
 def test_rmin_rmax_bound_the_energy_grid_radii():
     sampler = _sampler(nE=5, nI2=2, nI3=2)
-    ics = sampler.generate_ics(_nfw_potential())
-    r = jnp.linalg.norm(ics[:, :3], axis=-1)
+    ics = sampler.generate_initial_conditions(_nfw_potential())
+    r = jnp.linalg.norm(ics.positions.ustrip("kpc")[:, 0], axis=-1)
     assert float(r.min()) == pytest.approx(0.5, rel=1e-6)
     assert float(r.max()) == pytest.approx(30.0, rel=1e-6)
 
@@ -315,9 +315,10 @@ def test_xz_n_bundles_is_the_full_energy_angle_radius_grid():
 
 def test_xz_orbits_are_confined_to_the_xz_plane_with_only_positive_vy():
     sampler = _xz_sampler()
-    ics = sampler.generate_ics(_flattened_potential())
-    assert ics.shape == (sampler.n_bundles(), 6)
-    position, velocity = ics[:, :3], ics[:, 3:]
+    ics = sampler.generate_initial_conditions(_flattened_potential())
+    assert ics.positions.shape == ics.velocities.shape == (sampler.n_bundles(), 1, 3)
+    position = ics.positions.ustrip("kpc")[:, 0]
+    velocity = ics.velocities.ustrip("kpc/Myr")[:, 0]
     assert bool(jnp.all(position[:, 1] == 0.0))
     assert bool(jnp.all(velocity[:, 0] == 0.0))
     assert bool(jnp.all(velocity[:, 2] == 0.0))
@@ -327,8 +328,9 @@ def test_xz_orbits_are_confined_to_the_xz_plane_with_only_positive_vy():
 def test_xz_orbits_conserve_energy_per_shell():
     sampler = _xz_sampler(nE=3, nI2=4, nI3=5)
     potential = _flattened_potential()
-    ics = sampler.generate_ics(potential)
-    position, velocity = ics[:, :3], ics[:, 3:]
+    ics = sampler.generate_initial_conditions(potential)
+    position = ics.positions.ustrip("kpc")[:, 0]
+    velocity = ics.velocities.ustrip("kpc/Myr")[:, 0]
     t0 = Quantity(0.0, "Myr")
     value = potential.potential(Quantity(position, "kpc"), t0).ustrip("kpc2/Myr2")
     total_energy = value + 0.5 * velocity[:, 1] ** 2
@@ -340,9 +342,9 @@ def test_xz_orbits_conserve_energy_per_shell():
 def test_xz_radii_are_strictly_increasing_and_never_reach_the_equipotential():
     sampler = _xz_sampler(nE=2, nI2=2, nI3=6)
     potential = _flattened_potential()
-    ics = sampler.generate_ics(potential)
-    r = jnp.linalg.norm(ics[:, :3], axis=-1)
-    v_y = ics[:, 4]
+    ics = sampler.generate_initial_conditions(potential)
+    r = jnp.linalg.norm(ics.positions.ustrip("kpc")[:, 0], axis=-1)
+    v_y = ics.velocities.ustrip("kpc/Myr")[:, 0, 1]
     r_grid = r.reshape(sampler.nE, sampler.nI2, sampler.nI3)
     for e_i in range(sampler.nE):
         for th_i in range(sampler.nI2):
@@ -356,8 +358,8 @@ def test_xz_radii_are_strictly_increasing_and_never_reach_the_equipotential():
 
 def test_xz_theta_grid_is_open_and_bin_centred():
     sampler = _xz_sampler(nE=1, nI2=5, nI3=1)
-    ics = sampler.generate_ics(_flattened_potential())
-    position = ics[:, :3]
+    ics = sampler.generate_initial_conditions(_flattened_potential())
+    position = ics.positions.ustrip("kpc")[:, 0]
     theta = jnp.arctan2(position[:, 0], position[:, 2])
     half_pi = jnp.pi / 2
     assert bool(jnp.all((theta > 0) & (theta < half_pi)))
@@ -393,9 +395,10 @@ def test_xz_boundary_n_bundles_is_the_full_energy_angle_radius_grid():
 
 def test_xz_boundary_orbits_are_confined_to_the_xz_plane_with_only_positive_vy():
     sampler = _boundary_sampler()
-    ics = sampler.generate_ics(_triaxial_hernquist())
-    assert ics.shape == (sampler.n_bundles(), 6)
-    position, velocity = ics[:, :3], ics[:, 3:]
+    ics = sampler.generate_initial_conditions(_triaxial_hernquist())
+    assert ics.positions.shape == ics.velocities.shape == (sampler.n_bundles(), 1, 3)
+    position = ics.positions.ustrip("kpc")[:, 0]
+    velocity = ics.velocities.ustrip("kpc/Myr")[:, 0]
     assert bool(jnp.all(position[:, 1] == 0.0))
     assert bool(jnp.all(velocity[:, 0] == 0.0))
     assert bool(jnp.all(velocity[:, 2] == 0.0))
@@ -405,8 +408,9 @@ def test_xz_boundary_orbits_are_confined_to_the_xz_plane_with_only_positive_vy()
 def test_xz_boundary_orbits_conserve_energy_per_shell():
     sampler = _boundary_sampler()
     potential = _triaxial_hernquist()
-    ics = sampler.generate_ics(potential)
-    position, velocity = ics[:, :3], ics[:, 3:]
+    ics = sampler.generate_initial_conditions(potential)
+    position = ics.positions.ustrip("kpc")[:, 0]
+    velocity = ics.velocities.ustrip("kpc/Myr")[:, 0]
     t0 = Quantity(0.0, "Myr")
     value = potential.potential(Quantity(position, "kpc"), t0).ustrip("kpc2/Myr2")
     total_energy = value + 0.5 * velocity[:, 1] ** 2
@@ -428,19 +432,27 @@ def test_xz_boundary_delegates_to_xz_grid_from_origin_once_a_shell_is_irregular(
         nI2=sampler.nI2,
         nI3=sampler.nI3,
     )
-    ics = sampler.generate_ics(potential)
-    origin_ics = origin_sampler.generate_ics(potential)
+    ics = sampler.generate_initial_conditions(potential)
+    origin_ics = origin_sampler.generate_initial_conditions(potential)
 
     n_per_shell = sampler.nI2 * sampler.nI3
-    matches_origin = [
-        bool(
-            jnp.allclose(
-                ics[i * n_per_shell : (i + 1) * n_per_shell],
-                origin_ics[i * n_per_shell : (i + 1) * n_per_shell],
+    matches_origin = []
+    for i in range(sampler.nE):
+        shell = slice(i * n_per_shell, (i + 1) * n_per_shell)
+        matches_origin.append(
+            bool(
+                jnp.allclose(
+                    ics.positions.ustrip("kpc")[shell],
+                    origin_ics.positions.ustrip("kpc")[shell],
+                )
+            )
+            and bool(
+                jnp.allclose(
+                    ics.velocities.ustrip("kpc/Myr")[shell],
+                    origin_ics.velocities.ustrip("kpc/Myr")[shell],
+                )
             )
         )
-        for i in range(sampler.nE)
-    ]
     # At least one shell delegates; once one does, every shell inward of it
     # (lower index -- shells are stored innermost-first) delegates too.
     assert any(matches_origin)
@@ -489,8 +501,14 @@ def _regular_shell_boundary(
         potential, rough_r, t0
     )
     boundin_grid, irregular_inner, inner_search_valid = _inner_tube_boundary(
-        potential, energy, theta_grid, r_floor, r_outer_grid,
-        inner_t_ceiling, inner_classify_time, t0,
+        potential,
+        energy,
+        theta_grid,
+        r_floor,
+        r_outer_grid,
+        inner_t_ceiling,
+        inner_classify_time,
+        t0,
     )
     assert not bool(irregular_inner)
     assert bool(inner_search_valid)
@@ -500,15 +518,29 @@ def _regular_shell_boundary(
         potential, refined_r, t0
     )
     boundmid_grid, notubes, outer_search_valid = _outer_tube_boundary(
-        potential, energy, theta_grid, boundin_grid, r_outer_grid, r_floor,
-        outer_t_ceiling, outer_classify_time, nI3, t0,
+        potential,
+        energy,
+        theta_grid,
+        boundin_grid,
+        r_outer_grid,
+        r_floor,
+        outer_t_ceiling,
+        outer_classify_time,
+        nI3,
+        t0,
     )
     assert not bool(notubes)
     assert bool(outer_search_valid)
 
     return (
-        potential, t0, energy, theta_grid, r_outer_grid,
-        boundin_grid, boundmid_grid, inner_t_ceiling,
+        potential,
+        t0,
+        energy,
+        theta_grid,
+        r_outer_grid,
+        boundin_grid,
+        boundmid_grid,
+        inner_t_ceiling,
     )
 
 
@@ -592,8 +624,14 @@ def test_minimize_tube_width_flags_an_all_infinite_objective_as_invalid(
     theta = jnp.asarray(jnp.pi / 4)
 
     best, valid = _minimize_tube_width(
-        potential, energy, theta, "x", jnp.asarray(0.2), jnp.asarray(0.8),
-        jnp.asarray(100.0), t0,
+        potential,
+        energy,
+        theta,
+        "x",
+        jnp.asarray(0.2),
+        jnp.asarray(0.8),
+        jnp.asarray(100.0),
+        t0,
     )
 
     assert jnp.isfinite(best)
@@ -609,9 +647,7 @@ def test_boundary_search_boundmid_is_strictly_bracketed_in_a_regular_shell():
     interior transition for at least one row rather than trivially
     reporting the equipotential everywhere.
     """
-    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = (
-        _regular_shell_boundary()
-    )
+    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = _regular_shell_boundary()
     assert bool(jnp.all(boundin_grid < boundmid_grid))
     assert bool(jnp.all(boundmid_grid <= r_outer_grid))
     assert bool(jnp.any(boundmid_grid < r_outer_grid))
@@ -630,8 +666,8 @@ def test_boundary_search_boundmid_is_the_equipotential_when_no_onset_is_found():
     at any row), making it a real regression case rather than a contrived
     one.
     """
-    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = (
-        _regular_shell_boundary(nE=3, shell_idx=2)
+    _, _, _, _, r_outer_grid, boundin_grid, boundmid_grid, _ = _regular_shell_boundary(
+        nE=3, shell_idx=2
     )
     assert bool(jnp.all(boundin_grid < boundmid_grid))
     assert bool(jnp.all(boundmid_grid == r_outer_grid))

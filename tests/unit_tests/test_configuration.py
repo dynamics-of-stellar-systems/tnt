@@ -246,6 +246,7 @@ def test_read_resolves_defaults_without_allocating_a_run(tmp_path: Path) -> None
         "console": {"enabled": True, "level": "INFO"},
     }
     assert written["numerics_settings"]["jax_enable_x64"] is True
+    assert written["mge_settings"]["potential_quad_order"] == 800
     assert written["io_settings"]["input_directory"] == "input"
     assert written["io_settings"]["output_directory"] == "output"
     assert config.data["io_settings"]["input_directory"] == str(tmp_path / "input")
@@ -276,6 +277,21 @@ def test_read_resolves_defaults_without_allocating_a_run(tmp_path: Path) -> None
     assert written["weight_solver_settings"]["maxiter_factor"] == 3
 
     assert config.source_path == user_path
+
+
+@pytest.mark.parametrize("bad_order", [0, -1, 1.5, True, "200"])
+def test_read_rejects_invalid_gaussian_quadrature_order(
+    tmp_path: Path,
+    bad_order: object,
+) -> None:
+    path = tmp_path / "user.yaml"
+    _write_user_config(
+        path,
+        tmp_path / "output",
+        body=yaml.safe_dump({"mge_settings": {"potential_quad_order": bad_order}}),
+    )
+    with pytest.raises((TypeError, ValueError), match="potential_quad_order.*integer"):
+        Configuration().read(path, workspace_root=tmp_path)
 
 
 def test_read_rejects_non_boolean_jax_precision_policy(tmp_path: Path) -> None:
@@ -702,6 +718,57 @@ def test_read_rejects_orbit_sampler_with_non_positive_ni3(
     )
 
     with pytest.raises(ValueError, match=r"orbit_library_settings\.orbit_sampler\.nI3"):
+        Configuration().read(user_path, workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize("axis", ["n_r", "n_theta", "n_phi"])
+def test_intrinsic_mass_grid_requires_positive_counts(
+    tmp_path: Path, axis: str
+) -> None:
+    path = tmp_path / "user.yaml"
+    _write_user_config(
+        path,
+        tmp_path / "output",
+        body=yaml.safe_dump({"mge_settings": {"intrinsic_mass_grid": {axis: 0}}}),
+    )
+    with pytest.raises(ValueError, match=rf"mge_settings\.intrinsic_mass_grid\.{axis}"):
+        Configuration().read(path, workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize("n_r", [1, 2, 3])
+def test_intrinsic_mass_grid_radial_minimum(tmp_path: Path, n_r: int) -> None:
+    path = tmp_path / "user.yaml"
+    _write_user_config(
+        path,
+        tmp_path / "output",
+        body=yaml.safe_dump({"mge_settings": {"intrinsic_mass_grid": {"n_r": n_r}}}),
+    )
+    config = Configuration()
+    if n_r < 3:
+        with pytest.raises(
+            ValueError,
+            match=r"mge_settings\.intrinsic_mass_grid\.n_r must be at least 3",
+        ):
+            config.read(path, workspace_root=tmp_path)
+    else:
+        config.read(path, workspace_root=tmp_path)
+        assert config.data["mge_settings"]["intrinsic_mass_grid"]["n_r"] == 3
+
+
+@pytest.mark.parametrize("key", ["starting_orbit", "random_seed", "accuracy"])
+def test_read_rejects_removed_orbit_settings(tmp_path: Path, key: str) -> None:
+    user_path = tmp_path / "user.yaml"
+    _write_user_config(user_path, tmp_path / "output", orbit_body=f"  {key}: 1\n")
+    with pytest.raises(ValueError, match=rf"orbit_library_settings.*unknown.*{key}"):
+        Configuration().read(user_path, workspace_root=tmp_path)
+
+
+def test_read_requires_two_trajectory_endpoints(tmp_path: Path) -> None:
+    user_path = tmp_path / "user.yaml"
+    _write_user_config(
+        user_path, tmp_path / "output", orbit_body="  n_stored_timesteps: 1\n"
+    )
+    with pytest.raises(ValueError, match="n_stored_timesteps must be at least 2"):
         Configuration().read(user_path, workspace_root=tmp_path)
 
 

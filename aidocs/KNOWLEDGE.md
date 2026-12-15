@@ -93,17 +93,106 @@
   scientific objects, load scientific input data, or begin scientific
   execution.
 - `tnt/orbit_library/` keeps the abstract `AbstractOrbitSampler`/
-  `AbstractOrbitDithering` contracts, `OrbitLibrary`, and the
-  `build_orbit_sampler`/`build_orbit_dithering`/`generate_ics` entry points
-  in `base.py`; equipotential-search and launch-point numerics shared across
+  `AbstractOrbitDithering` contracts and the
+  `build_orbit_sampler`/`build_orbit_dithering` entry points
+  in `base.py`; retained/transient data contracts in `data.py`; single-orbit
+  Dopri8 integration in `integration.py`; optional energy checks in
+  `diagnostics.py`; equipotential-search and launch-point
+  numerics shared across
   samplers in `common.py`; and one concrete `AbstractOrbitSampler` per
   sibling module (`stationary_grid.py`, `xz_grid_from_origin.py`,
-  `xz_grid_from_boundary.py`). `AbstractOrbitSampler.generate_ics` takes an
-  already-built `galax` potential, not a `tnt.potential.Potential`; the
-  module-level `generate_ics` in `base.py` is the one place a unit system
-  is needed, to build that `galax` potential once.
+  `xz_grid_from_boundary.py`). `sampler.generate_initial_conditions(potential)`
+  takes a built Galax potential. Use `Potential.to_galax(unit_system)` when
+  starting from a TNT potential.
 
 ## Orbit start-space sampling
+
+- The direct Gaussian force audit at commit `5106659` is reproducible with
+  `python benchmarks/gaussian_forces.py --output <new-json-path>` in the Linux
+  development environment. `benchmarks/README.md` documents its independent
+  adaptive reference, sampled shape/radius envelope, accuracy/runtime results,
+  and limitations; `benchmarks/results/gaussian_forces.json` retains full
+  probes and provenance. This human-run script refuses to overwrite output
+  and uses SciPy from the pinned JAX environment. Run one scientific process
+  at a time in the development container.
+  The 85 class/shape/order rows cover 6,630 force comparisons. Order 800
+  supports the working MGE-potential default: worst sampled relative force
+  error `1.86e-9` for `q>=0.01` and `r/sigma<=1e4`; for `q>=0.03`,
+  `8.95e-12`. This is a sampled envelope, not an enforced domain or guarantee.
+  Warm CPU force cost is about 3x order 200; full orbit timing, GPU throughput,
+  more extreme shapes/radii, and parameter-derivative accuracy remain open.
+  Configure `mge_settings.potential_quad_order` (positive
+  integer, default 800), independently of orbit `tolerance` and mass-bin
+  quadratures. `ModelIterator.from_configuration` passes it to
+  `Potential.resolve(..., gaussian_potential_quad_order=...)`, then component
+  resolution retains static `integration_order` through construction and
+  rescaling. The shared `AbstractMGEPotentialComponent` in `components.py`
+  owns the four MGE classes' typed input resolution and order validation.
+  Direct Galax construction bypasses this setting and keeps Galax defaults.
+  The new resolved numerical setting is resume-critical; old archives lacking
+  it are rejected rather than assigned an inferred historical order.
+
+- The ordered integration follow-ups and comparison protocol are maintained
+  in [Orbit integration follow-ups](ORBIT_INTEGRATION_FOLLOW_UPS.md).
+  A controlled DYNAMITE integrator comparison now covers 70 paired runs and
+  120 force probes in the separate comparison repository, branch
+  `codex/orbit-integration-comparison` (`orbit-integration/REPORT.md`). It
+  originally supported explicit working accuracy `1e-8`. On 2026-10-16 the
+  user chose `1e-9` for both the packaged configuration and Python integration
+  defaults. Across the twelve 200-period launches, worst normalized energy
+  drift falls from `1.52e-5` at `1e-8` to `6.76e-7` at `1e-9`, for about
+  27% more total adaptive steps (about 15% more measured warm wall time,
+  without repeated timing trials). Historical benchmark artifacts retain
+  their original recommendation. Diffrax recommends float64 around `1e-8`
+  or tighter; see the linked guidance in `docs/source/orbit_library.md`.
+  Configuration-to-integration wiring remains unfinished; programmatic calls
+  use `OrbitIntegrationSettings`. Float32 does not automatically relax the
+  tolerance, and no compatibility guard is implemented. Loosening orbit
+  accuracy alone does not validate float32: initial-condition searches also
+  have independent fixed tolerances requiring review.
+  Gaussian force configuration is now implemented; broader-domain force
+  validation and orbit time/sampling convergence remain numerical follow-ups
+  before production projections/model wiring.
+  A presentation site and standalone scientific figures present the results.
+
+- `build_orbit_sampler` and `build_orbit_dithering` now construct runtime
+  objects from the existing configuration schema. Only `n_dither=1` is
+  implemented; larger cubic dithering is rejected at construction.
+  `EnergyShellOrbitSampler` constructs the common logarithmic radial grid,
+  x-axis energies and reference periods for all three grid samplers.
+  `generate_initial_conditions(potential)` returns one period per launch.
+  The refined tube-boundary timescale is private to the boundary search.
+
+- The orbit-integration work starts with a storage-contract change:
+  `tnt.orbit_library.data.OrbitLibrary` holds named per-bundle contributions,
+  bundle IDs, reference periods, and diagnostics, not raw trajectory arrays.
+  `OrbitInitialConditions` and `OrbitTrajectory` hold unitful launch/sample
+  coordinates separately. Only a size-one member axis is currently supported.
+  Aggregated velocity bins cannot be generically mass-rescaled;
+  `OrbitLibrary.rescaled` raises and requests contribution calculation at
+  each mass scale before temporary samples are discarded. Concrete
+  observational projection and weighting remain unimplemented.
+- `orbit_library.integration.integrate_orbit` is the standalone JIT-compatible
+  Dopri8 kernel for explicit unitful launch coordinates and reference clocks.
+  Its static settings default to 200 reference periods and 50,000 uniformly
+  spaced samples including both endpoints (`D/(N-1)` spacing).
+  Relative and absolute tolerances apply to normalized phase coordinates.
+  Integration returns solver step counts and success. Optional energy and
+  normalized drift calculations live in `orbit_library.diagnostics`. Solver
+  failures return an unsuccessful diagnostic; callers must reject the data.
+  Time-dependent parameters, rotating Monari bars, custom/transformed force
+  models are rejected. Scientific projections remain a separate concern.
+  Establish the float64 policy before importing Galax (normally by importing
+  TNT first): Galax can create float32 constants at import, and later enabling
+  x64 does not promote them. This can cause apparent integration phase errors
+  when an analytic reference multiplies constants at different precision.
+- `OrbitTrajectory.rescaled(s)` applies a common mass multiplier to the
+  orbit. Pair the result with the scaled potential for energy diagnostics.
+  Assembly, observational contributions and optional trajectory storage are
+  deferred. The serial prototype is available at
+  `a208d52:tnt/orbit_library/library.py`. Its callback omitted the mass scale
+  and failed builds could leave partial output. Address both when designing
+  batched observables. Keep the default path free of trajectory writes.
 
 - Three implemented samplers, each producing one start-space population,
   composable rather than bundled into one combined sampler:
@@ -146,7 +235,7 @@
   (bracket actually contains a sign change, solver converged, residual
   within `1e-7` relative to the potential swing across the bracket, rather
   than the absolute shell energy) that each sampler's
-  `generate_ics` aggregates and raises `EquipotentialSearchError` on,
+  `generate_initial_conditions` aggregates and raises `EquipotentialSearchError` on,
   eagerly -- orbit sampling isn't part of the differentiable
   `Potential.build_with_validity` contract, so there is no traced flag to
   thread through instead.
@@ -364,6 +453,12 @@
   reference by about 0.7%, and its q derivative by about 95%, even with a
   well-resolved float64 deprojection. Potential-quadrature accuracy needs
   separate work; do not treat a true construction flag as that guarantee.
+  The 2026-10-15 integrator benchmark also finds a large-radius issue: with
+  DYNAMITE constants and resolved parameters matched, order 50 gives up to
+  `3.65e-3` relative acceleration difference, while orders 200/400 reduce it
+  to about `5.84e-8` over 120 probes. This is diagnostic evidence, not a
+  production policy; test both radius-to-width ratio and flattening when
+  addressing the quadrature follow-up.
   MGE `q_min`, `pqu`, and `T_maj_min` conversions are traceable. The standalone
   scientific methods and registry adapters share numerical candidates and
   predicates, including anchor twists, endpoint margins and round-trip checks.
@@ -478,7 +573,7 @@
   scientific-input hashes. The
   submitted user profile and source path remain transient. Each manifest
   records software versions, Git state, Python/platform/host context,
-  scheduler identifiers, logfile location, and orbit random-seed state.
+  scheduler identifiers and logfile location.
 - Exactly one coordinating TNT process may write a given output directory.
   Parallel workers may calculate models, but only the coordinator may update
   shared repository or checkpoint files. Scientific input files must not be
@@ -519,9 +614,7 @@
   their configured file references, all `numerics_settings`, orbit-library
   settings, and weight-solver settings. `which_chi2` must be finite for every
   successful historical model, and the required potential parameter columns
-  must exist. Negative configured orbit seeds are valid for fresh and
-  continued runs; changing the configured seed between runs remains
-  incompatible. Complete unit-bearing compatibility fields are compared by
+  must exist. Complete unit-bearing compatibility fields are compared by
   physical value on demand, so equivalent declarations such as `1 kpc` and
   `1000 pc` compare equal without an eager configuration-wide traversal.
   Comparison is exact, not tolerance-based, by design: the question this
@@ -544,8 +637,6 @@
   identity or modifying model-search state. It cannot run in
   `Configuration.read()` because the selected chi-square and model-table
   schema checks require the previous search state.
-- A negative seed is recorded as `pending_generation` in the run manifest;
-  the execution phase must update the effective seed.
 - The user profile must define the physical system, dynamically named
   potential components and parameters, input directory, and output directory.
 - TNT user profiles generally use snake-case type identifiers and field names.
@@ -1059,8 +1150,14 @@
   `mge_settings.projected_mass_quad_order` are positive fixed Gauss-Legendre
   quadrature orders for intrinsic spherical-grid and projected pixel
   integration, respectively. The packaged defaults are both 10.
-- `SphericalGrid` is defined in `tnt.spatial_binnings`. Runtime coordinate
-  conversion uses the angular-to-physical direction.
+- `mge_settings.intrinsic_mass_grid` holds the resume-critical bin counts
+  `n_r`, `n_theta` and `n_phi` (defaults 10, 6 and 6). YAML requires positive
+  integers with `n_r >= 3`. `tnt.spatial_binnings.SphericalGrid` requires radial
+  bounds and a quadrature order. The model pipeline still needs to pass
+  these counts and `intrinsic_mass_quad_order` to the constructor.
+  `Deprojected3DMGE.spherical_mass_grid(grid)` already computes masses in
+  one octant using analytic radial integration and quadrature in cos(θ) and φ.
+- Runtime coordinate conversion uses the angular-to-physical direction.
 - Process-wide JAX precision, shared comparison tolerances, and
   constraint-error floors belong under `numerics_settings`.
   `jax_enable_x64` defaults to `true`. Importing `tnt` establishes that
@@ -1078,8 +1175,7 @@
   floors of `1e-8` and `1e-16`, respectively.
 - Orbit-library radial limits are galaxy-specific and therefore have no
   package-wide defaults; the user configuration must provide them.
-- A negative `orbit_library_settings.random_seed` requests a generated seed.
-  Zero or a positive integer is an explicit seed for a reproducible run.
+- Orbit integration samples times deterministically and takes no seed.
 - Mutually exclusive chi-squared threshold representations use tagged
   `{mode, value}` objects rather than competing keys. The generator's
   `delta_chi2_threshold` accepts `absolute` or

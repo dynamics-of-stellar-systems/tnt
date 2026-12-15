@@ -18,15 +18,14 @@ import jax
 import jax.numpy as jnp
 from unxt import Quantity
 
-from tnt.orbit_library.base import AbstractOrbitSampler
+from tnt.orbit_library.base import EnergyShellOrbitSampler
 from tnt.orbit_library.common import (
     EquipotentialSearchError,
     _box_orbit_ic,
-    _potential_at,
 )
 
 
-class StationaryGridOrbitSampler(AbstractOrbitSampler):
+class StationaryGridOrbitSampler(EnergyShellOrbitSampler):
     """A stationary start space only: `nE * nI2 * nI3` box orbits.
 
     `nE` energy shells between `rmin`/`rmax` (converted to the resolved
@@ -43,30 +42,15 @@ class StationaryGridOrbitSampler(AbstractOrbitSampler):
     # Box orbits have no definite sense of circulation to begin with --
     # nothing to mirror.
     _add_reverse_copies: ClassVar[bool] = False
-    rmin: Quantity
-    rmax: Quantity
-    nE: int
-    nI2: int
-    nI3: int
 
-    def n_bundles(self) -> int:
-        return self.nE * self.nI2 * self.nI3
-
-    def generate_ics(self, potential: gp.AbstractPotential) -> jnp.ndarray:
-        t0 = Quantity(0.0, potential.units["time"])
-        length_unit = potential.units["length"]
-        rmin_val = self.rmin.ustrip(length_unit)
-        rmax_val = self.rmax.ustrip(length_unit)
-
-        r_grid = 10.0 ** jnp.linspace(jnp.log10(rmin_val), jnp.log10(rmax_val), self.nE)
-        x_axis_points = jnp.stack(
-            [r_grid, jnp.zeros_like(r_grid), jnp.zeros_like(r_grid)], axis=-1
-        )
-        energies = jax.vmap(lambda pos: _potential_at(potential, pos, t0))(
-            x_axis_points
-        )
-
-        theta_grid = (jnp.arange(self.nI2) + 0.5) * (jnp.pi / 2) / self.nI2
+    def _populate_shells(
+        self,
+        potential: gp.AbstractPotential,
+        r_grid: jnp.ndarray,
+        energies: jnp.ndarray,
+        theta_grid: jnp.ndarray,
+        t0: Quantity,
+    ) -> jnp.ndarray:
         phi_grid = (jnp.arange(self.nI3) + 0.5) * (jnp.pi / 2) / self.nI3
 
         e_grid, theta_full, phi_full = (

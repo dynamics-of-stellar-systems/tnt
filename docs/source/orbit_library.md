@@ -5,14 +5,163 @@ get integrated and weighted against kinematic data as part of
 [model search](model_search.md). `orbit_library_settings.orbit_sampler.type`
 names one of three registered samplers (`tnt.orbit_library`).
 
-This part of TNT is under active development. Orbit *sampling* (this page)
-is implemented; orbit *integration* and weighting
-(`Potential.generate_orbit_library`, `OrbitLibrary` itself) are not -- see
+TNT generates initial conditions, integrates individual orbits and evaluates
+optional energy diagnostics. Library assembly, trajectory persistence,
+observational projection and model-search wiring remain open. See
 [What's implemented today](#whats-implemented-today).
+
+## Single-orbit integration
+
+`integrate_orbit(potential, position, velocity, reference_period, settings)`
+integrates an already-built Galax potential with Diffrax `Dopri8` and returns
+a separate `OrbitTrajectory`. `OrbitIntegrationSettings` defaults to 200
+reference periods, 50,000 samples, normalized tolerance `1e-9`, and a maximum
+of one million adaptive steps. The packaged configuration uses the same
+`orbit_library_settings.tolerance` default. Explicit user values remain valid
+overrides. Automatic configuration-to-integration wiring is still unfinished;
+direct Python calls use `OrbitIntegrationSettings`. These
+defaults are working development settings, not a certified energy-error target.
+
+Changing the resolved tolerance requires a separate model set.
+
+The solve covers `orbital_periods * reference_period`. All three grid samplers
+derive from `EnergyShellOrbitSampler`. For each logarithmically spaced shell
+radius `r`, they use the energy `Phi(r, 0, 0)` and the circular reference
+period `2 pi sqrt(r / |a_x(r, 0, 0)|)`. This period sets a common timescale
+for every launch on the shell. A triaxial orbit need not recur after one
+reference period.
+
+Call `starts = sampler.generate_initial_conditions(potential)` to obtain unitful
+positions, velocities, reference periods and bundle IDs. The sampler computes
+its own periods, so callers should remove the former `reference_periods`
+argument. If you have a TNT `Potential`, first convert it with
+`potential.to_galax(unit_system)`. For unwrapped coordinates of the single
+member in each bundle, use `starts.positions.ustrip("kpc")[:, 0]` and
+`starts.velocities.ustrip("kpc/Myr")[:, 0]` on the returned object.
+
+TNT deliberately uses the same shell clock for all three samplers. This
+lets stationary and origin grids set their durations independently of a
+tube search. DYNAMITE uses the circular period at the inner tube boundary
+for both tube and stationary starts. TNT uses that refined clock only
+inside the boundary search. For equal period counts and identical sampling schedules,
+the ratio of TNT to DYNAMITE durations and sample spacings is
+`P(r_x) / P(r_boundary)`. Compare physical durations and sample spacings
+when interpreting the earlier matched-clock benchmarks.
+
+For duration `D`, the `N = n_stored_timesteps` samples include both endpoints,
+with spacing `D/(N-1)`. At least two samples are required. The first state
+is the launch and the last is the endpoint. Sampling is deterministic and
+requires no random key. The solver still chooses its adaptive steps independently.
+For time averages, `trajectory.time_weights` provides normalized trapezoidal
+weights. Each endpoint has half the weight of an interior sample.
+
+`Dopri8` is an 8/7 method, not DYNAMITE's DOP853; convergence rather than
+identical adaptive steps is the comparison target.
+
+The solve normalizes positions and velocities using a launch length scale
+and its reference-period velocity scale. Tolerances therefore do not depend
+on whether equivalent coordinates are expressed in pc/yr or kpc/Myr.
+Integration diagnostics report success and attempted, accepted and rejected
+step counts. To check a successful trajectory in its original potential, use
+
+```python
+from tnt.orbit_library import evaluate_energy, evaluate_energy_drift
+
+energy = evaluate_energy(potential, trajectory)
+drift = evaluate_energy_drift(potential, trajectory)
+maximum, final = drift.max(), drift[-1]
+```
+
+Each call evaluates the physical potential at the stored positions in blocks
+of up to 128 samples. The first returns specific energies with units. The
+second returns absolute changes from the initial energy divided by the squared
+characteristic speed, which remains usable for a zero-energy launch. Request
+only the quantity you need to avoid evaluating the potential twice.
+
+An unsuccessful trajectory must not be reduced or saved as a valid orbit.
+No automatic retry or substitute orbit is used.
+
+Only TNT's curated static Galax potentials (including the Gaussian components
+used by TNT MGEs) and native `CompositePotential` compositions are supported.
+Nonconstant parameter
+objects, rotating Monari bars, arbitrary custom and transformed potentials
+raise explicitly. The numerical kernel supports JIT and differentiation
+through initial conditions; sampling preparation remains eager, and hard
+histogram bins do not gain useful coordinate derivatives merely by using JAX.
+
+Establish float64 precision before importing Galax, normally by importing TNT
+first. Galax can create constant arrays during import; enabling JAX float64
+later does not promote existing float32 constants. The scientific tests set
+the precision before importing Galax, as in the existing sampler test suite.
+
+The default `tolerance=1e-9` is intended for float64 calculations.
+[Diffrax's solver guidance](https://docs.kidger.site/diffrax/usage/how-to-choose-a-solver/#stiff-problems)
+recommends 64-bit precision for tolerances around `1e-8` or tighter; using
+float32 can cause excessive solver steps and non-finite gradients. This
+guidance supports the precision requirement, not a specific `1e-9` tolerance.
+TNT's choice of `1e-9` comes from the benchmark below. Selecting float32 does
+not automatically relax the tolerance, and no precision/tolerance compatibility
+guard is implemented. Float32 users must explicitly choose and validate a
+looser integration tolerance; the full sampling/integration workflow has not
+been validated in that mode. Initial-condition searches also have independent,
+fixed tolerances, so changing orbit accuracy alone is insufficient to establish
+float32 support. See [JAX numerical precision](configuration.md#jax-numerical-precision).
+
+Numerical regression tests cover 200-period harmonic motion, an eccentric
+Kepler ellipse over 20 periods, gradients through initial conditions and a
+potential parameter, equivalent units, zero-energy launches, and explicit
+solver failures. An integration test also reduces a nested triaxial Gaussian
+plus central-mass potential into normalized radial fractions. These checks do
+not calibrate the default production accuracy or replace a comparison of
+long-time orbit statistics against DYNAMITE's compiled integrator.
+
+A separate controlled integration benchmark now covers 70 paired runs over
+twelve shared launches and 120 force probes, including tolerance sweeps,
+200/400-period runs, matched native parameters, and Gaussian quadrature
+controls. The benchmark originally recommended explicit
+`OrbitIntegrationSettings(tolerance=1e-8)` while the code default was `1e-5`.
+The working default was subsequently changed to `1e-9`: the largest normalized
+energy drift across the twelve 200-period launches decreases from `2.04e-2`
+at `1e-5`, to `1.52e-5` at `1e-8`, to `6.76e-7` at `1e-9`. Moving from
+`1e-8` to `1e-9` uses about 27% more adaptive steps in total and about 15%
+more total measured warm wall time; the timing observations are not a repeated
+performance study. This is not a universal accuracy guarantee or evidence
+that every spatial/velocity difference from DYNAMITE decreases. The archived
+benchmark report and presentation retain their original recommendation.
+
+The benchmark identifies separate force-quadrature and finite-time statistical
+issues, particularly at large radius-to-Gaussian-width ratios and on sensitive
+outer box orbits. Its raw diagnostic spatial histograms precede production
+symmetry operations. A subsequent independent Gaussian force audit establishes
+a configurable working quadrature order of 800 for TNT MGE components; see
+[Gaussian force quadrature](potential.md#gaussian-force-quadrature). This
+does not retroactively change the historical benchmark or certify arbitrary
+potentials. Appropriate convergence diagnostics remain necessary before
+treating observational contributions as validated. Production projections,
+counter-rotating populations, and model
+wiring remain separate follow-ups. The earlier start-space comparison below
+validates sampling and should not be confused with this integration benchmark.
+
+The measured results are available in the owner-private
+[integration comparison presentation](https://tnt-orbit-integration-validation.funbass128.chatgpt.site),
+with downloadable scientific figures, a numerical summary, and reproduction
+details. Sign in with the owning account to view it. The comparison source
+lives in the separate `tnt-dynamite-comparison` repository's
+`orbit-integration/` directory, on `codex/orbit-integration-comparison`.
+
+## Uniform mass scaling
+
+For a static potential with every mass multiplied by the same positive
+factor `s`, `trajectory.rescaled(s)` preserves positions, multiplies velocities
+by `sqrt(s)`, and divides times and the reference period by `sqrt(s)`.
+The returned diagnostics describe the original solve. For energy or any
+other potential-dependent quantity, supply the matching scaled potential.
+Scaling a trajectory alone does not change the potential passed to
+`evaluate_energy` or `evaluate_energy_drift`.
 
 ## Orbit samplers
 
-Every sampler shares the same fields: `rmin`/`rmax` (an explicit length
+The three energy-shell samplers share `rmin`/`rmax` (an explicit length
 `Quantity` pair bounding a logarithmic grid of `nE` energy shells, each
 shell's energy read off the potential along the `+x` axis), and `nI2`/`nI3`,
 two further grid dimensions whose meaning depends on the sampler (below).
@@ -22,7 +171,7 @@ match DYNAMITE's own (`orbitstart_f.f90`'s `nEner`/`nI2`/`nI3`) exactly:
 non-energy dimension -- a second angle for `StationaryGrid`, a radial
 count for the two `(x, z)`-plane samplers.
 
-All samplers require `0 < rmin < rmax` and positive grid counts.
+Energy-shell samplers require `0 < rmin < rmax` and positive grid counts.
 `XZGridFromBoundary` additionally requires `nI2 >= 4`; the simpler
 samplers support a single angular row.
 
@@ -110,18 +259,37 @@ is free to construct once integrated: negating every stored velocity
 component at a fixed recorded position gives another exact solution of the
 same equations of motion, with no re-integration needed. This is *not*
 generally true for a time-dependent potential (e.g. a rotating bar/pattern
-speed, not yet supported here) -- the construction and its application to
-an integrated `OrbitLibrary` aren't implemented yet, since `OrbitLibrary`
-assembly itself isn't.
+speed, not yet supported here). Construction of the reverse
+population remains unimplemented.
 
 ## What's implemented today
 
-- **`StationaryGrid`, `XZGridFromOrigin`, `XZGridFromBoundary`**: `generate_ics`
-  and `n_bundles` both work, producing bundle-centre initial conditions from
+The retained `OrbitLibrary` contract now contains named per-bundle
+contribution arrays, stable zero-based bundle IDs, unitful reference periods,
+and integration diagnostics. Raw trajectories are separate `OrbitTrajectory`
+objects, with explicit times, positions, velocities, and units. Initial
+conditions use `OrbitInitialConditions` and retain a size-one member axis;
+only one orbit per bundle is supported in this first integration milestone.
+
+Future library assembly should compute each bundle's contributions while
+its samples are available, then release them.
+An aperture histogram must retain its fraction of the total sampled time,
+including time outside the aperture, rather than being normalized to one.
+Concrete projection formulas remain owned by the kinematics classes.
+
+Already-binned velocity contributions cannot be generically mass-rescaled.
+`OrbitLibrary.rescaled` explicitly raises: contributions at different mass
+scales must be calculated while the temporary trajectories remain available.
+Any future histogram rebinning approximation needs its own explicit contract.
+
+- **`StationaryGrid`, `XZGridFromOrigin`, `XZGridFromBoundary`**:
+  `generate_initial_conditions` and `n_bundles` both work, producing bundle-centre initial conditions from
   an already-built `galax` potential. Configuration validation
   (`_validate_orbit_sampler`) checks this same schema.
-- **Not implemented**: `build_orbit_sampler`/`build_orbit_dithering` (no
-  configuration-to-sampler wiring yet); `AbstractOrbitDithering`'s own
-  per-bundle dithering (declared, not consumed by any sampler); the
-  counter-rotating mirror's actual construction; `OrbitLibrary` itself and
+- **Builders**: `build_orbit_sampler` consumes the same validated configuration
+  schema. `build_orbit_dithering` constructs `CubicOrbitDithering` only for
+  `n_dither=1`; larger values raise `NotImplementedError` at construction.
+- **Not implemented**: per-bundle dithering beyond one; the
+  counter-rotating mirror's actual construction; automatic observational
+  projection, model-search integration, and
   `Potential.generate_orbit_library`.

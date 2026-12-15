@@ -16,6 +16,12 @@ is signature-only scaffolding rather than a working implementation -- each
 module's own docstrings say exactly what's implemented and what still raises
 `NotImplementedError`.
 
+Standalone Dopri8 integration is available through
+[`tnt.orbit_library`](orbit_library.md). Library assembly, scientific
+projection and weight solving are still pending. When connecting these
+stages, replace the placeholder `OrbitLibrary.rescaled` call with
+contributions computed at each requested mass scale before binning.
+
 ## The loop
 
 `ModelIterator.run()` repeats a generate -> evaluate -> record -> stop cycle:
@@ -217,10 +223,6 @@ The same output directory must have only one coordinating TNT writer. Parallel
 workers may calculate different models within an iteration, but they must
 return results to the coordinator; only that process updates `AllModels`,
 `run_config_log.ecsv`, or other shared bookkeeping files.
-
-A negative orbit-library random seed is valid for both fresh and continued
-runs. Like the other orbit-library settings, changing its configured value
-between runs remains incompatible under the current contract.
 
 ## ParameterGenerator
 

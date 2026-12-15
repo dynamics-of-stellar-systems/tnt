@@ -86,6 +86,13 @@ def _integer(value: Any, path: str) -> int:
     return value
 
 
+def _positive_integer(value: Any, path: str) -> int:
+    number = _integer(value, path)
+    if number <= 0:
+        raise ValueError(f"{path} must be a positive integer.")
+    return number
+
+
 def _positive_number(value: Any, path: str) -> float:
     number = _number(value, path)
     if number <= 0:
@@ -133,9 +140,7 @@ def _resolve_typed_reference(
 
 def _read_bin_ids(table: QTable, data_file: Path) -> jnp.ndarray:
     if BIN_ID_COLUMN not in table.colnames:
-        raise ValueError(
-            f"{data_file} is missing required column: {BIN_ID_COLUMN}."
-        )
+        raise ValueError(f"{data_file} is missing required column: {BIN_ID_COLUMN}.")
     return _validated_bin_ids(table[BIN_ID_COLUMN], data_file)
 
 

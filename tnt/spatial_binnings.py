@@ -69,7 +69,7 @@ class SphericalGrid(eqx.Module):
         """Build the grid's cell edges and quadrature nodes.
 
         Args:
-            n_r: Number of radial bins; must be at least 2.
+            n_r: Number of radial bins. Must be at least 3.
             n_theta: Number of polar-angle bins.
             n_phi: Number of azimuthal-angle bins.
             r_min: Inner edge of the logarithmically spaced radial region.
@@ -90,9 +90,7 @@ class SphericalGrid(eqx.Module):
         r_max_v = r_max.ustrip(length_unit)
 
         interior_edges = jnp.geomspace(r_min_v, r_max_v, n_r - 1)
-        r_edges = jnp.concatenate(
-            [jnp.zeros(1), interior_edges, jnp.array([jnp.inf])]
-        )
+        r_edges = jnp.concatenate([jnp.zeros(1), interior_edges, jnp.array([jnp.inf])])
 
         self.r_edges = Quantity(r_edges, length_unit)
         self.cos_theta_edges = Quantity(jnp.linspace(1.0, 0.0, n_theta + 1), "")
@@ -278,9 +276,7 @@ class ProjectedBinning(eqx.Module):
         """
         settings = _validated_settings(settings, require_bins_file=False)
         quantities = _declared_quantities(settings)
-        return cls(
-            bins=_validated_bins(bins), quad_order=quad_order, **quantities
-        )
+        return cls(bins=_validated_bins(bins), quad_order=quad_order, **quantities)
 
     @property
     def npix_x(self) -> int:
@@ -306,12 +302,8 @@ class ProjectedBinning(eqx.Module):
         return type(self)(
             min_x=quantity_conversions.angular_to_physical(self.min_x, distance),
             min_y=quantity_conversions.angular_to_physical(self.min_y, distance),
-            x_extent=quantity_conversions.angular_to_physical(
-                self.x_extent, distance
-            ),
-            y_extent=quantity_conversions.angular_to_physical(
-                self.y_extent, distance
-            ),
+            x_extent=quantity_conversions.angular_to_physical(self.x_extent, distance),
+            y_extent=quantity_conversions.angular_to_physical(self.y_extent, distance),
             y_axis_pa=self.y_axis_pa,
             bins=self.bins,
             quad_order=self.x_nodes.shape[1],
@@ -387,9 +379,7 @@ def _declared_angle_quantity(
     return quantity
 
 
-def _validated_bins(
-    bins: Any, *, path: str = "ProjectedBinning.bins"
-) -> jnp.ndarray:
+def _validated_bins(bins: Any, *, path: str = "ProjectedBinning.bins") -> jnp.ndarray:
     """Check `bins` is a 2D array of non-negative, contiguous integer bin IDs.
 
     "Contiguous" means its positive IDs run ``1, 2, ..., n_bins`` with no gaps
@@ -400,8 +390,7 @@ def _validated_bins(
     array = jnp.asarray(bins)
     if array.ndim != 2:
         raise ValueError(
-            f"{path} must be a 2D (npix_x, npix_y) array, got shape "
-            f"{array.shape}."
+            f"{path} must be a 2D (npix_x, npix_y) array, got shape {array.shape}."
         )
     if 0 in array.shape:
         raise ValueError(f"{path} dimensions must not be empty.")
@@ -482,9 +471,7 @@ def build_spatial_binnings(
     binnings: dict[str, ProjectedBinning] = {}
     for name, raw_settings in spatial_binnings.items():
         path = f"spatial_binnings.{name}"
-        settings = _validated_settings(
-            raw_settings, require_bins_file=True, path=path
-        )
+        settings = _validated_settings(raw_settings, require_bins_file=True, path=path)
         quantities = _declared_quantities(settings, path=path)
         bins = _validated_bins(
             np.load(directory / settings["bins_file"]), path=f"{path}.bins"

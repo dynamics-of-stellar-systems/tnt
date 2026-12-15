@@ -34,6 +34,7 @@ from tnt.validation import (
     _nonnegative_number,
     _number,
     _optional_mapping,
+    _positive_integer,
     _positive_number,
     _reject_unknown_keys,
     _require_keys,
@@ -275,13 +276,26 @@ def _validate_units(settings: ConfigDict) -> None:
 
 def _validate_mge_settings(settings: ConfigDict) -> None:
     path = "mge_settings"
-    keys = {"intrinsic_mass_quad_order", "projected_mass_quad_order"}
+    keys = {
+        "intrinsic_mass_grid",
+        "intrinsic_mass_quad_order",
+        "projected_mass_quad_order",
+        "potential_quad_order",
+    }
     _reject_unknown_keys(settings, keys, path)
     _require_keys(settings, keys, path)
-    for key in keys:
-        order = _integer(settings[key], f"{path}.{key}")
-        if order <= 0:
-            raise ValueError(f"{path}.{key} must be a positive integer.")
+    for key in keys - {"intrinsic_mass_grid"}:
+        _positive_integer(settings[key], f"{path}.{key}")
+
+    grid = _required_mapping(settings, "intrinsic_mass_grid", path)
+    grid_path = f"{path}.intrinsic_mass_grid"
+    axes = {"n_r", "n_theta", "n_phi"}
+    _reject_unknown_keys(grid, axes, grid_path)
+    _require_keys(grid, axes, grid_path)
+    for axis in axes:
+        _positive_integer(grid[axis], f"{grid_path}.{axis}")
+    if grid["n_r"] < 3:
+        raise ValueError(f"{grid_path}.n_r must be at least 3.")
 
 
 def _validate_numerics_settings(settings: ConfigDict) -> None:
@@ -420,9 +434,7 @@ def _validate_potential(potential: ConfigDict, mge_names: set[str]) -> None:
         if parameterization is not None:
             default_prior = get_default_prior(component_type, parameterization)
             if default_prior is not None:
-                default_prior_parameter_names = frozenset(
-                    default_prior.parameter_names
-                )
+                default_prior_parameter_names = frozenset(default_prior.parameter_names)
 
         if "parameters" in component:
             _validate_parameters(
@@ -677,38 +689,25 @@ def _validate_registry_reference(
 def _validate_orbit_library_settings(settings: ConfigDict) -> None:
     path = "orbit_library_settings"
     keys = {
-        "accuracy",
+        "tolerance",
         "dithering",
         "n_stored_timesteps",
         "orbit_sampler",
         "orbital_periods",
-        "quad_nph",
-        "quad_nr",
-        "quad_nth",
-        "random_seed",
-        "starting_orbit",
     }
     _reject_unknown_keys(settings, keys, path)
     _require_keys(settings, keys, path)
-    for key in (
-        "quad_nph",
-        "quad_nr",
-        "quad_nth",
-        "n_stored_timesteps",
-        "starting_orbit",
-    ):
-        value = _integer(settings[key], f"{path}.{key}")
-        if value <= 0:
-            raise ValueError(f"{path}.{key} must be a positive integer.")
+    _positive_integer(settings["n_stored_timesteps"], f"{path}.n_stored_timesteps")
+    if settings["n_stored_timesteps"] < 2:
+        raise ValueError(f"{path}.n_stored_timesteps must be at least 2.")
     _validate_orbit_sampler(
         _required_mapping(settings, "orbit_sampler", path), f"{path}.orbit_sampler"
     )
     _validate_dithering(
         _required_mapping(settings, "dithering", path), f"{path}.dithering"
     )
-    _integer(settings["random_seed"], f"{path}.random_seed")
     _positive_number(settings["orbital_periods"], f"{path}.orbital_periods")
-    _positive_number(settings["accuracy"], f"{path}.accuracy")
+    _positive_number(settings["tolerance"], f"{path}.tolerance")
 
 
 _ORBIT_SAMPLER_TYPES = {"StationaryGrid", "XZGridFromOrigin", "XZGridFromBoundary"}
@@ -745,9 +744,10 @@ def _validate_orbit_sampler(settings: ConfigDict, path: str) -> None:
     # third theta step beyond the x-axis seed to run at all (`_inner_tube_
     # boundary`'s own stages), not a restriction either of the other two
     # samplers shares.
-    if settings["type"] == "XZGridFromBoundary" and _integer(
-        settings["nI2"], f"{path}.nI2"
-    ) <= 3:
+    if (
+        settings["type"] == "XZGridFromBoundary"
+        and _integer(settings["nI2"], f"{path}.nI2") <= 3
+    ):
         raise ValueError(f"{path}.nI2 must be at least 4 for XZGridFromBoundary.")
 
 

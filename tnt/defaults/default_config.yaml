@@ -23,13 +23,15 @@ units:
 cosmological_parameters:
   H: {value: 70.0, unit: "km / (s Mpc)"}
 
-# Fixed-order Gauss-Legendre quadrature orders for the two MGE integrals that
-# aren't fully analytic: the intrinsic (3D) mass in a spherical grid cell
-# (Deprojected3DMGE.spherical_mass_grid) and the projected (2D) mass in an
-# aperture-grid pixel (AbstractMGE.get_projected_mass).
+# Independent Gauss-Legendre orders for MGE mass bins and potential evaluation.
 mge_settings:
+  intrinsic_mass_grid:
+    n_r: 10
+    n_theta: 6
+    n_phi: 6
   intrinsic_mass_quad_order: 10
   projected_mass_quad_order: 10
+  potential_quad_order: 800
 
 # Shared numerical policies. Keeping these values explicit makes model
 # identity checks and solver constraints reproducible across implementations.
@@ -123,16 +125,11 @@ orbit_library_settings:
   dithering:
     type: "Cubic"
     n_dither: 1
-  quad_nr: 10
-  quad_nth: 6
-  quad_nph: 6
   orbital_periods: 200
   n_stored_timesteps: 50000
-  starting_orbit: 1
-  accuracy: 1.0e-5
-  # A negative value generates a seed; zero or a positive integer uses that
-  # value as the seed for a reproducible run.
-  random_seed: -1
+  # Normalized relative/absolute integration tolerance; benchmarked in float64.
+  # See docs/source/orbit_library.md for benchmark and precision guidance.
+  tolerance: 1.0e-9
 
 weight_solver_settings:
   type: "NNLS"
@@ -173,9 +170,7 @@ parameter_space_settings:
     # Read by "PriorSampler" and "PriorSupportPoints" (tolerated, unused
     # otherwise -- recursive default-merging can't remove a mapping key, so
     # these are present regardless of generator_type, same as
-    # delta_chi2_threshold above). seed has no auto-generation convention
-    # (unlike orbit_library_settings.random_seed) -- always this literal
-    # value unless overridden.
+    # delta_chi2_threshold above). The seed is used literally.
     cache_prior_samples: true
     # Pool sizing guideline: at least 100 * max_new_mods_per_iter.
     seed: 0
