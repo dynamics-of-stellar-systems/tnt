@@ -755,6 +755,44 @@ def test_read_rejects_non_positive_orbit_sampler_rmin(
         Configuration().read(user_path, workspace_root=tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("setting", "error", "match"),
+    [
+        ('enabled: "false"', TypeError, r"\.enabled must be a boolean"),
+        ("K: 10", ValueError, r"\.K must be an even integer"),
+        ("K: 13", ValueError, r"\.K must be an even integer"),
+        ("epsilon: 0", ValueError, r"\.epsilon must be greater than zero"),
+        ("epsilon: -0.01", ValueError, r"\.epsilon must be greater than zero"),
+        ("epsilon: .inf", ValueError, r"\.epsilon must be finite"),
+        ("extra: 1", ValueError, r" contains unknown field.*extra"),
+    ],
+)
+def test_read_rejects_invalid_dithering(
+    tmp_path: Path, setting: str, error: type[Exception], match: str
+) -> None:
+    user_path = tmp_path / "user.yaml"
+    _write_user_config(
+        user_path, tmp_path / "output", orbit_body=f"  dithering:\n    {setting}\n"
+    )
+    with pytest.raises(error, match=r"orbit_library_settings\.dithering" + match):
+        Configuration().read(user_path, workspace_root=tmp_path)
+
+
+def test_dithering_requires_epsilon_after_defaults_are_applied(tmp_path: Path) -> None:
+    user_path = tmp_path / "user.yaml"
+    _write_user_config(
+        user_path, tmp_path / "output", orbit_body="  dithering: {K: 24}"
+    )
+    config = Configuration().read(user_path, workspace_root=tmp_path)
+    settings = deepcopy(config.data["orbit_library_settings"])
+    assert settings["dithering"] == {"enabled": False, "K": 24, "epsilon": 0.01}
+    del settings["dithering"]["epsilon"]
+    with pytest.raises(
+        ValueError, match=r"dithering is missing required field.*epsilon"
+    ):
+        configuration_validation._validate_orbit_library_settings(settings)
+
+
 def test_read_rejects_invalid_tagged_threshold_mode(tmp_path: Path) -> None:
     user_path = tmp_path / "user.yaml"
     output_directory = tmp_path / "output"

@@ -114,14 +114,69 @@ speed, not yet supported here) -- the construction and its application to
 an integrated `OrbitLibrary` aren't implemented yet, since `OrbitLibrary`
 assembly itself isn't.
 
+## Dithering initial conditions
+
+Dithering is a way to sample a small region of phase space around each
+initial condition (IC) chosen by an orbit sampler. TNT keeps the original
+position and velocity and adds nearby starting points by perturbing both.
+Together, the original IC and its neighbours form an *orbit bundle*.
+
+```{figure} figures/orbit_dithering.svg
+:alt: Position and velocity offsets around the original IC for 12, 36 and 72 neighbours.
+:name: orbit-dithering
+
+**Fig. 1.** Position (top) and velocity (bottom) offsets for 12, 36 and
+72 neighbours. Black stars mark the original IC.
+```
+
+[Fig. 1](#orbit-dithering) illustrates TNT's dithering scheme.
+TNT samples neighbours on the unit sphere in six-dimensional phase space,
+centred on the original IC in scaled coordinates. Each neighbour has a
+partner directly opposite it, so the mean position and velocity of the
+bundle equal those of the original IC. To achieve approximately uniform
+coverage in all directions, TNT maximises the sum of the distances
+between all pairs of neighbours. It reuses the same pattern for every
+bundle.
+
+### Controlling the bundle
+
+All orbit samplers share the following default settings.
+
+```yaml
+orbit_library_settings:
+  dithering:
+    enabled: false
+    K: 12
+    epsilon: 0.01
+```
+
+- `enabled` turns dithering on or off. With the default `false`, each
+  bundle contains only the original IC.
+- `K` sets how many neighbours to add. It must be an even integer of at
+  least 12. With dithering enabled and `K: 12`, each bundle contains six
+  opposite pairs plus the original IC, giving 13 starting points in total.
+- `epsilon` is the positive, dimensionless radius of the neighbourhood
+  in phase space. Positions are measured in units of the circular-orbit
+  radius {math}`r_c(E)` and velocities in units of the circular-orbit speed
+  {math}`v_c(E)`.
+
+TNT computes the energy {math}`E` of the original IC in the full potential,
+then finds the circular orbit with that energy in the spherically
+averaged potential. For every neighbour, the position and velocity
+offsets from the original IC satisfy
+
+```{math}
+\frac{\lVert\Delta\mathbf{x}\rVert^2}{r_c(E)^2}
++ \frac{\lVert\Delta\mathbf{v}\rVert^2}{v_c(E)^2}
+= \epsilon^2.
+```
+
 ## What's implemented today
 
 - **`StationaryGrid`, `XZGridFromOrigin`, `XZGridFromBoundary`**: `generate_ics`
   and `n_bundles` both work, producing bundle-centre initial conditions from
   an already-built `galax` potential. Configuration validation
   (`_validate_orbit_sampler`) checks this same schema.
-- **Not implemented**: `build_orbit_sampler`/`build_orbit_dithering` (no
-  configuration-to-sampler wiring yet); `AbstractOrbitDithering`'s own
-  per-bundle dithering (declared, not consumed by any sampler); the
-  counter-rotating mirror's actual construction; `OrbitLibrary` itself and
-  `Potential.generate_orbit_library`.
+- Orbit dithering works on the centres returned by any of these samplers.
+  The sampler builder, counter-rotating copies and orbit integration remain
+  unimplemented.

@@ -12,7 +12,7 @@ import jax.numpy as jnp
 from unxt import AbstractUnitSystem, Quantity
 
 from tnt.mge import LightMGE, MassMGE
-from tnt.orbit_library import AbstractOrbitDithering, AbstractOrbitSampler, OrbitLibrary
+from tnt.orbit_library import AbstractOrbitSampler, OrbitDithering, OrbitLibrary
 from tnt.potential.components import (
     AbstractPotentialComponent,
     ResolvedPotentialComponent,
@@ -93,7 +93,7 @@ class Potential(eqx.Module):
         self,
         orbit_library_settings: Mapping[str, Any],
         orbit_sampler: AbstractOrbitSampler,
-        orbit_dithering: AbstractOrbitDithering,
+        orbit_dithering: OrbitDithering,
     ) -> OrbitLibrary:
         """Integrate this potential's `OrbitLibrary`.
 

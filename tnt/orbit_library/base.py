@@ -1,12 +1,4 @@
-"""Shared orbit-sampler/dithering contracts, `OrbitLibrary`, and their builders.
-
-`build_orbit_sampler`/`build_orbit_dithering` remain unimplemented, and
-`AbstractOrbitDithering`'s own concrete scheme isn't consumed by
-`generate_ics` yet. Concrete samplers live one per sibling module
-(`tnt.orbit_library.stationary_grid`, `.xz_grid_from_origin`,
-`.xz_grid_from_boundary`), the same split `tnt.potential` uses for its own
-composite types.
-"""
+"""Sampler contracts, centre generation and orbit library storage."""
 
 from __future__ import annotations
 
@@ -18,6 +10,7 @@ import galax.potential as gp
 import jax.numpy as jnp
 from unxt import AbstractUnitSystem, Quantity
 
+from tnt.orbit_library.dithering import OrbitDithering
 from tnt.units import reference_unit
 
 if TYPE_CHECKING:
@@ -82,37 +75,8 @@ class AbstractOrbitSampler(eqx.Module):
 
         Returns:
             A `(self.n_bundles(), 6)` array of phase-space bundle-centre
-            initial conditions `(x, y, z, vx, vy, vz)`. Dithering each
-            bundle into several closely-spaced orbits
-            (`AbstractOrbitDithering`) is a separate, not-yet-implemented
-            concern -- see that class's docstring.
+            initial conditions `(x, y, z, vx, vy, vz)`. Dithering is applied separately.
         """
-        raise NotImplementedError
-
-
-class AbstractOrbitDithering(eqx.Module):
-    """How each orbit bundle's closely-spaced individual orbits are generated.
-
-    `_type` matches `orbit_library_settings.dithering.type`. Concrete
-    subclasses hold their own resolved settings as fields (e.g.
-    `CubicOrbitDithering.n_dither`). The planned `build_orbit_dithering`
-    configuration builder remains unimplemented.
-    """
-
-    _type: ClassVar[str]
-
-    def n_orbits_per_bundle(self) -> int:
-        """Number of dithered orbits generated per bundle."""
-        raise NotImplementedError
-
-
-class CubicOrbitDithering(AbstractOrbitDithering):
-    """Scaffold for cubic dithering with `n_dither^3` orbits per bundle."""
-
-    _type: ClassVar[str] = "Cubic"
-    n_dither: int
-
-    def n_orbits_per_bundle(self) -> int:
         raise NotImplementedError
 
 
@@ -125,22 +89,18 @@ def build_orbit_sampler(
     raise NotImplementedError
 
 
-def build_orbit_dithering(
-    orbit_library_settings: Mapping[str, Any],
-) -> AbstractOrbitDithering:
-    """Build the `AbstractOrbitDithering` named by
-    `orbit_library_settings.dithering`.
-    """
-    raise NotImplementedError
-
-
 def generate_ics(
     potential: Potential,
     unit_system: AbstractUnitSystem,
     orbit_sampler: AbstractOrbitSampler,
+    *,
+    dithering: OrbitDithering | None = None,
 ) -> jnp.ndarray:
     """Generate an orbit sampler's bundle-centre initial conditions in one
     `Potential`.
+
+    Return (n_bundles, n_members, 6), with one member when dithering is
+    disabled or omitted.
 
     A free function, not a `Potential` method -- like
     `raw_potential_parameters` in `tnt.potential.core`, this needs
@@ -150,7 +110,11 @@ def generate_ics(
     `unit_system` is needed at all; `AbstractOrbitSampler.generate_ics`
     itself only ever takes the already-built `galax` potential.
     """
-    return orbit_sampler.generate_ics(potential.to_galax(unit_system))
+    field = potential.to_galax(unit_system)
+    centres = orbit_sampler.generate_ics(field)
+    if dithering is None:
+        return centres[:, None, :]
+    return dithering.generate_bundles(field, centres)
 
 
 class OrbitLibrary(eqx.Module):
@@ -159,7 +123,7 @@ class OrbitLibrary(eqx.Module):
     `orbits` has shape `(n_bundles, n_orbits_per_bundle, n_stored_timesteps,
     6)`: `n_bundles` (from `AbstractOrbitSampler.n_bundles`) orbit bundles,
     each with `n_orbits_per_bundle` (from
-    `AbstractOrbitDithering.n_orbits_per_bundle`) closely-dithered orbits,
+    `OrbitDithering.n_orbits_per_bundle`) closely-dithered orbits,
     each stored at `orbit_library_settings.n_stored_timesteps` points along
     its trajectory, each point a phase-space vector `(x, y, z, vx, vy, vz)`.
 

@@ -92,11 +92,11 @@
   registration is allowed; configuration preparation must not instantiate
   scientific objects, load scientific input data, or begin scientific
   execution.
-- `tnt/orbit_library/` keeps the abstract `AbstractOrbitSampler`/
-  `AbstractOrbitDithering` contracts, `OrbitLibrary`, and the
-  `build_orbit_sampler`/`build_orbit_dithering`/`generate_ics` entry points
-  in `base.py`; equipotential-search and launch-point numerics shared across
-  samplers in `common.py`; and one concrete `AbstractOrbitSampler` per
+- `tnt/orbit_library/` keeps `AbstractOrbitSampler`, `OrbitLibrary`,
+  `build_orbit_sampler` and `generate_ics` in `base.py`. The concrete
+  `OrbitDithering` and `build_orbit_dithering` live in `dithering.py`.
+  Equipotential-search and launch-point numerics are shared across
+  samplers in `common.py`. There is one concrete `AbstractOrbitSampler` per
   sibling module (`stationary_grid.py`, `xz_grid_from_origin.py`,
   `xz_grid_from_boundary.py`). `AbstractOrbitSampler.generate_ics` takes an
   already-built `galax` potential, not a `tnt.potential.Potential`; the
@@ -118,7 +118,8 @@
   `orbitstart_f.f90`). All three share `rmin`/`rmax`/`nE`/`nI2`/`nI3`
   fields. Stationary starts have zero velocity; the two `(x, z)`-plane
   samplers produce only the `+v_y` population. The counter-rotating mirror
-  and per-bundle dithering are separate, not-yet-implemented concerns.
+  remains unimplemented. Module-level generate_ics always returns
+  (n_bundles, n_members, 6), with the original IC at member zero.
 - `XZGridFromBoundaryOrbitSampler` walks energy shells outermost-to-
   innermost. From the first shell whose boundary search comes back
   irregular, it delegates directly to `XZGridFromOriginOrbitSampler`'s own
