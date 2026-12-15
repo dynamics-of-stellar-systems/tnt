@@ -751,25 +751,15 @@ def _validate_orbit_sampler(settings: ConfigDict, path: str) -> None:
         raise ValueError(f"{path}.nI2 must be at least 4 for XZGridFromBoundary.")
 
 
-_DITHERING_TYPES = {"Cubic"}
-
-
 def _validate_dithering(settings: ConfigDict, path: str) -> None:
-    """Validate an `orbit_library_settings.dithering` entry.
-
-    Only `Cubic`'s field (`n_dither`) is known and checked here; there's no
-    other dithering scheme yet.
-    """
-    _require_keys(settings, {"type"}, path)
-    dithering_type = _choice(settings["type"], _DITHERING_TYPES, f"{path}.type")
-    if dithering_type != "Cubic":
-        return
-    keys = {"type", "n_dither"}
+    keys = {"enabled", "K", "epsilon"}
     _reject_unknown_keys(settings, keys, path)
     _require_keys(settings, keys, path)
-    value = _integer(settings["n_dither"], f"{path}.n_dither")
-    if value <= 0:
-        raise ValueError(f"{path}.n_dither must be a positive integer.")
+    _boolean(settings["enabled"], f"{path}.enabled")
+    k = _integer(settings["K"], f"{path}.K")
+    if k < 12 or k % 2:
+        raise ValueError(f"{path}.K must be an even integer >= 12.")
+    _positive_number(settings["epsilon"], f"{path}.epsilon")
 
 
 def _validate_weight_solver_settings(settings: ConfigDict) -> None:

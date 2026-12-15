@@ -112,8 +112,9 @@ orbit_library_settings:
     nI2: 5
     nI3: 4
   dithering:
-    type: "Cubic"
-    n_dither: 1
+    enabled: false
+    K: 12
+    epsilon: 0.01
   quad_nr: 10
   quad_nth: 6
   quad_nph: 6

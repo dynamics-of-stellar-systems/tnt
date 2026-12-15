@@ -12,7 +12,7 @@ Everything here -- including `from_configuration` and both
 `minimum_delta_chi2` stopping modes -- is implemented, but only down to what
 it delegates to: `Potential.generate_orbit_library`,
 `AbstractWeightSolver.solve`, `OrbitLibrary.rescaled`,
-`build_weight_solver`, `build_orbit_sampler`, and `build_orbit_dithering`
+`build_weight_solver` and `build_orbit_sampler`
 are themselves still unimplemented, so `from_configuration`'s result can't
 actually run `_evaluate` end-to-end yet.
 """
@@ -41,8 +41,8 @@ from tnt.kinematics import AbstractKinematics, build_kinematics
 from tnt.mge import build_mges
 from tnt.model import Model
 from tnt.orbit_library import (
-    AbstractOrbitDithering,
     AbstractOrbitSampler,
+    OrbitDithering,
     OrbitLibrary,
     build_orbit_dithering,
     build_orbit_sampler,
@@ -97,7 +97,7 @@ class ModelIterator:
     parameter_generator: AbstractParameterGenerator
     orbit_library_settings: Mapping[str, Any]
     orbit_sampler: AbstractOrbitSampler
-    orbit_dithering: AbstractOrbitDithering
+    orbit_dithering: OrbitDithering
     potential_rescalings: Mapping[str, Any]
     which_chi2: str
     stopping_criteria: Mapping[str, Any]
