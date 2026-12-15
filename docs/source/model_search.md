@@ -226,10 +226,6 @@ workers may calculate different models within an iteration, but they must
 return results to the coordinator; only that process updates `AllModels`,
 `run_config_log.ecsv`, or other shared bookkeeping files.
 
-A negative orbit-library random seed is valid for both fresh and continued
-runs. Like the other orbit-library settings, changing its configured value
-between runs remains incompatible under the current contract.
-
 ## ParameterGenerator
 
 A `ParameterSet` is one proposed point in parameter space: a mapping from

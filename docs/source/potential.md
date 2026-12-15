@@ -40,15 +40,14 @@ Galax. Their fixed Gauss-Legendre quadrature order is configured separately
 from orbit integration:
 
 ```yaml
-numerics_settings:
-  jax_enable_x64: true
-  gaussian_potential_quad_order: 800
+mge_settings:
+  potential_quad_order: 800
 
 orbit_library_settings:
-  accuracy: 1.0e-9
+  tolerance: 1.0e-9
 ```
 
-`gaussian_potential_quad_order` is a positive integer. It controls every
+`potential_quad_order` is a positive integer. It controls every
 Gaussian in each TNT MGE potential, including potential-derived forces, and
 is retained through mass rescaling. It is a static numerical setting, not a
 fitted physical parameter. Non-MGE components do not use it. The two

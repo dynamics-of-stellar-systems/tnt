@@ -276,13 +276,26 @@ def _validate_units(settings: ConfigDict) -> None:
 
 def _validate_mge_settings(settings: ConfigDict) -> None:
     path = "mge_settings"
-    keys = {"intrinsic_mass_quad_order", "projected_mass_quad_order"}
+    keys = {
+        "intrinsic_mass_grid",
+        "intrinsic_mass_quad_order",
+        "projected_mass_quad_order",
+        "potential_quad_order",
+    }
     _reject_unknown_keys(settings, keys, path)
     _require_keys(settings, keys, path)
-    for key in keys:
-        order = _integer(settings[key], f"{path}.{key}")
-        if order <= 0:
-            raise ValueError(f"{path}.{key} must be a positive integer.")
+    for key in keys - {"intrinsic_mass_grid"}:
+        _positive_integer(settings[key], f"{path}.{key}")
+
+    grid = _required_mapping(settings, "intrinsic_mass_grid", path)
+    grid_path = f"{path}.intrinsic_mass_grid"
+    axes = {"n_r", "n_theta", "n_phi"}
+    _reject_unknown_keys(grid, axes, grid_path)
+    _require_keys(grid, axes, grid_path)
+    for axis in axes:
+        _positive_integer(grid[axis], f"{grid_path}.{axis}")
+    if grid["n_r"] < 3:
+        raise ValueError(f"{grid_path}.n_r must be at least 3.")
 
 
 def _validate_numerics_settings(settings: ConfigDict) -> None:
@@ -292,7 +305,6 @@ def _validate_numerics_settings(settings: ConfigDict) -> None:
         {
             "constraint_error_floors",
             "jax_enable_x64",
-            "gaussian_potential_quad_order",
             "model_comparison_relative_tolerance",
         },
         path,
@@ -302,7 +314,6 @@ def _validate_numerics_settings(settings: ConfigDict) -> None:
         {
             "constraint_error_floors",
             "jax_enable_x64",
-            "gaussian_potential_quad_order",
             "model_comparison_relative_tolerance",
         },
         path,
@@ -312,10 +323,6 @@ def _validate_numerics_settings(settings: ConfigDict) -> None:
         f"{path}.model_comparison_relative_tolerance",
     )
     _boolean(settings["jax_enable_x64"], f"{path}.jax_enable_x64")
-    _positive_integer(
-        settings["gaussian_potential_quad_order"],
-        f"{path}.gaussian_potential_quad_order",
-    )
     floors = _required_mapping(settings, "constraint_error_floors", path)
     _reject_unknown_keys(
         floors, {"intrinsic_mass", "total_mass"}, f"{path}.constraint_error_floors"
@@ -684,38 +691,25 @@ def _validate_registry_reference(
 def _validate_orbit_library_settings(settings: ConfigDict) -> None:
     path = "orbit_library_settings"
     keys = {
-        "accuracy",
+        "tolerance",
         "dithering",
         "n_stored_timesteps",
         "orbit_sampler",
         "orbital_periods",
-        "quad_nph",
-        "quad_nr",
-        "quad_nth",
-        "random_seed",
-        "starting_orbit",
     }
     _reject_unknown_keys(settings, keys, path)
     _require_keys(settings, keys, path)
-    for key in (
-        "quad_nph",
-        "quad_nr",
-        "quad_nth",
-        "n_stored_timesteps",
-        "starting_orbit",
-    ):
-        value = _integer(settings[key], f"{path}.{key}")
-        if value <= 0:
-            raise ValueError(f"{path}.{key} must be a positive integer.")
+    _positive_integer(settings["n_stored_timesteps"], f"{path}.n_stored_timesteps")
+    if settings["n_stored_timesteps"] < 2:
+        raise ValueError(f"{path}.n_stored_timesteps must be at least 2.")
     _validate_orbit_sampler(
         _required_mapping(settings, "orbit_sampler", path), f"{path}.orbit_sampler"
     )
     _validate_dithering(
         _required_mapping(settings, "dithering", path), f"{path}.dithering"
     )
-    _integer(settings["random_seed"], f"{path}.random_seed")
     _positive_number(settings["orbital_periods"], f"{path}.orbital_periods")
-    _positive_number(settings["accuracy"], f"{path}.accuracy")
+    _positive_number(settings["tolerance"], f"{path}.tolerance")
 
 
 _ORBIT_SAMPLER_TYPES = {"StationaryGrid", "XZGridFromOrigin", "XZGridFromBoundary"}

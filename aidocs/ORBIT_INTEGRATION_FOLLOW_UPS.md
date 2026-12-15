@@ -49,8 +49,8 @@ DYNAMITE a TNT runtime or unit-test dependency.
   examples. Compare short-time phase coordinates where meaningful.
 - [x] Match physical durations using the agreed clocks. For sample-by-sample
   comparisons, explicitly align output times or use a controlled diagnostic
-  sampling schedule. Matching random seeds across Fortran and JAX does not
-  imply matching sampling offsets.
+  sampling schedule. TNT now samples uniformly from launch through the
+  endpoint, so check both endpoints when comparing with Fortran output.
 - [x] Compare 200-period statistics: intrinsic spatial occupancy, velocity
   moments, and simple common velocity histograms. These comparison reducers
   can be small diagnostic tools; a complete observational projection layer
@@ -80,7 +80,7 @@ numerical issues to resolve before building more functionality.
 This condition is met by identifying the following numerical follow-ups:
 
 - [x] **Working Gaussian force accuracy and configuration:** add
-  `numerics_settings.gaussian_potential_quad_order`, default 800, and pass it
+  `mge_settings.potential_quad_order`, default 800, and pass it
   through the four MGE component builders to Galax. An independent adaptive
   force audit covers 85 class/shape/order rows and 6,630 force comparisons,
   with `q>=0.01` and sampled radii `1e-4` to `1e4` Gaussian widths. Order 800
@@ -93,7 +93,7 @@ This condition is met by identifying the following numerical follow-ups:
   whole-orbit/library performance remain unvalidated. A fixed order is not a
   universal error guarantee or an enforced domain. Keep convergence checks
   explicit before using settings outside the measured envelope.
-- [x] **Working default accuracy:** set both packaged configuration and
+- [x] **Working default tolerance:** set both packaged configuration and
   `OrbitIntegrationSettings` defaults to `1e-9`, retaining explicit overrides.
   The largest normalized energy drift over twelve 200-period launches falls
   from `1.52e-5` at `1e-8` to `6.76e-7` at `1e-9`, for about 27% more total

@@ -315,8 +315,7 @@ filtering can shorten that batch without refilling it. The final reservation
 in a pool may also be shorter. Once consumed, the next call samples a new pool.
 Its JAX key folds the persisted sampling-round index into the configured
 `generator_settings.seed`; successive rounds use different reproducible streams.
-This seed is independent of `orbit_library_settings.random_seed`; TNT has no
-single global seed. With unchanged inputs, continuing from the same cache
+With unchanged inputs, continuing from the same cache
 state reproduces the uninterrupted proposal sequence.
 
 Consumption is persisted **before model execution**. Interrupted reservations

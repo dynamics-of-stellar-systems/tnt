@@ -102,7 +102,6 @@ TNT makes its JAX precision policy explicit under `numerics_settings`:
 ```yaml
 numerics_settings:
   jax_enable_x64: true
-  gaussian_potential_quad_order: 800
 ```
 
 The packaged default is `true`, enabling 64-bit JAX values for TNT's
@@ -110,16 +109,7 @@ scientific calculations. Setting it to `false` selects JAX's 32-bit mode,
 which can reduce memory use and improve throughput on some accelerators at the
 cost of numerical precision.
 
-`gaussian_potential_quad_order` is a positive integer controlling the fixed
-quadrature used by TNT's MGE Gaussian potentials/forces. Its working default
-is 800, calibrated in float64 on the documented force probes. It is independent
-of orbit-solver accuracy and the `mge_settings` mass-bin quadratures. The
-resolved value is passed through model construction, preserved in run
-configuration, and checked for resume compatibility. See
-[Gaussian force quadrature](potential.md#gaussian-force-quadrature) for the
-accuracy/cost evidence, programmatic API, and tested domain.
-
-Orbit integration defaults to `orbit_library_settings.accuracy: 1.0e-9`,
+Orbit integration defaults to `orbit_library_settings.tolerance: 1.0e-9`,
 intended for the default 64-bit mode. Selecting `jax_enable_x64: false`
 does not adjust this tolerance or enforce a compatible value. Users must
 explicitly select and validate a looser orbit tolerance for float32.
@@ -309,12 +299,37 @@ precomputed.
 `AbstractMGE.get_projected_mass()` integrates an MGE over a
 `ProjectedBinning`; both must be angular or both physical.
 
-The fixed Gauss-Legendre quadrature orders are configured under
-`mge_settings`. `intrinsic_mass_quad_order` applies to intrinsic
-three-dimensional integration on a `SphericalGrid`, and
-`projected_mass_quad_order` applies to projected pixel integration. Both must
-be positive integers; higher orders trade additional computation for greater
-integration accuracy.
+The intrinsic grid dimensions and the three independent Gauss-Legendre
+quadrature orders are checked when resuming a run.
+
+```yaml
+mge_settings:
+  intrinsic_mass_grid:
+    n_r: 10
+    n_theta: 6
+    n_phi: 6
+  intrinsic_mass_quad_order: 10
+  projected_mass_quad_order: 10
+  potential_quad_order: 800
+```
+
+`intrinsic_mass_grid` sets the number of bins in radius, polar angle and
+azimuth. All counts must be positive integers, with at least three radial
+bins as required by `SphericalGrid`. The first and last bins cover the
+centre and the tail to infinity. Interior radial edges are logarithmically
+spaced. Uniform spacing in cos(θ) and φ gives equal solid angles in one octant.
+
+`Deprojected3DMGE.spherical_mass_grid(grid)` integrates the radial mass
+analytically. The grid's `quad_order` sets the Gauss-Legendre order for each
+angular coordinate within a cell. TNT validates and records
+`intrinsic_mass_grid` and `intrinsic_mass_quad_order`, but the model pipeline
+does not yet use them to construct a `SphericalGrid`.
+
+`projected_mass_quad_order` controls integration over projected pixels.
+`potential_quad_order` controls MGE potentials and forces independently of
+orbit-solver accuracy. See
+[Gaussian force quadrature](potential.md#gaussian-force-quadrature) for the
+float64 accuracy measurements and tested domain.
 
 ## Per-data-set kinematics settings
 
@@ -584,7 +599,7 @@ config_repository/
   and stores input and output paths relative to the workspace root. Its
   `run_manifest.yaml` records the run ID, the resolved-configuration path, TNT
   and dependency versions, Git state, Python/platform/host context, scheduler
-  identifiers, logfile location, and random-seed state. Repeated identical
+  identifiers and logfile location. Repeated identical
   configurations are archived independently because run directories are
   intentionally not deduplicated.
 - The submitted user profile, its source path, and its bytes are not archived.
@@ -626,11 +641,6 @@ configuration and execution provenance. Its derived ECSV metadata
 records `total_runs` and `run_ids_without_iterations`; callers must persist the
 state even when a run produces no iteration so that these summaries are
 updated.
-
-A negative configured orbit-library seed means that execution must
-generate a seed. Until that happens, the run manifest records the effective
-seed as `null` with status `pending_generation`; the future execution stage
-must update it once the actual seed is known.
 
 `Configuration.read()` does not create the output directory or
 `config_repository`; `configuration_session()` may create the output and log

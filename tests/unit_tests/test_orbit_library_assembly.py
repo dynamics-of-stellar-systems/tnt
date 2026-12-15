@@ -20,9 +20,8 @@ from tnt.orbit_library import (
 )
 
 SETTINGS = OrbitIntegrationSettings(
-    orbital_periods=2, n_stored_timesteps=100, accuracy=1e-9
+    orbital_periods=2, n_stored_timesteps=100, tolerance=1e-9
 )
-KEY = jax.random.key(3)
 
 
 def _potential():
@@ -51,9 +50,9 @@ def _contributions(orbit):
     v = orbit.velocities.ustrip("kpc/Myr")
     return jnp.array(
         [
-            jnp.mean(q[:, 0] > 0),
-            jnp.mean(v[:, 0] ** 2),
-            jnp.mean(jnp.abs(v[:, 0]) > 0.75),
+            orbit.time_weights @ (q[:, 0] > 0),
+            orbit.time_weights @ (v[:, 0] ** 2),
+            orbit.time_weights @ (jnp.abs(v[:, 0]) > 0.75),
         ]
     )
 
@@ -63,7 +62,6 @@ def test_library_retains_bundle_contributions_and_saves_selected_raw_data(tmp_pa
         _potential(),
         _starts(),
         {"observables": _contributions},
-        KEY,
         SETTINGS,
         mass_scales=(1.0, 4.0),
         trajectory_directory=tmp_path,
@@ -100,6 +98,9 @@ def test_library_retains_bundle_contributions_and_saves_selected_raw_data(tmp_pa
         metadata = json.loads(str(data["metadata"]))
         assert data["positions"].shape == (100, 3)
         assert data["times"].shape == (100,)
+        assert metadata["sampling"] == "uniform_inclusive"
+        assert "random_key" not in metadata
+        np.testing.assert_allclose(data["times"], np.linspace(0, 4 * np.pi, 100))
         assert metadata["bundle_id"] == 30
         assert metadata["solver"] == "diffrax.Dopri8"
         assert metadata["potential_mass_scale"] == 1.0
@@ -114,7 +115,6 @@ def test_library_retains_bundle_contributions_and_saves_selected_raw_data(tmp_pa
             _potential(),
             _starts(),
             {"observables": _contributions},
-            KEY,
             SETTINGS,
             trajectory_directory=tmp_path,
             save_bundle_ids=(30,),
@@ -141,9 +141,8 @@ def test_saved_gaussian_metadata_and_identity_include_force_quadrature(tmp_path)
             potential,
             _starts((10,)),
             {"observables": _contributions},
-            KEY,
             OrbitIntegrationSettings(
-                orbital_periods=0.1, n_stored_timesteps=12, accuracy=1e-9
+                orbital_periods=0.1, n_stored_timesteps=12, tolerance=1e-9
             ),
             trajectory_directory=tmp_path / str(order),
             save_bundle_ids=(10,),
@@ -161,12 +160,12 @@ def test_saved_gaussian_metadata_and_identity_include_force_quadrature(tmp_path)
     )
 
 
-def test_subset_keeps_the_same_sampling_key_for_each_bundle():
+def test_subset_keeps_the_same_samples_for_each_bundle():
     full = build_orbit_library(
-        _potential(), _starts(), {"observables": _contributions}, KEY, SETTINGS
+        _potential(), _starts(), {"observables": _contributions}, SETTINGS
     )[1.0]
     subset = build_orbit_library(
-        _potential(), _starts((30,)), {"observables": _contributions}, KEY, SETTINGS
+        _potential(), _starts((30,)), {"observables": _contributions}, SETTINGS
     )[1.0]
     np.testing.assert_array_equal(
         full.contributions["observables"][1], subset.contributions["observables"][0]
@@ -182,7 +181,6 @@ def test_failed_orbit_is_not_reduced_or_saved(tmp_path):
             _potential(),
             _starts((10,)),
             {"density": forbidden_reducer},
-            KEY,
             OrbitIntegrationSettings(n_stored_timesteps=10, max_steps=1),
             trajectory_directory=tmp_path,
             save_bundle_ids=(10,),
@@ -192,15 +190,14 @@ def test_failed_orbit_is_not_reduced_or_saved(tmp_path):
 
 def test_invalid_request_fails_before_integration():
     with pytest.raises(ValueError, match="unique"):
-        build_orbit_library(_potential(), _starts((10, 10)), {}, KEY, SETTINGS)
+        build_orbit_library(_potential(), _starts((10, 10)), {}, SETTINGS)
     with pytest.raises(ValueError, match="at least one"):
-        build_orbit_library(_potential(), _starts(), {}, KEY, SETTINGS)
+        build_orbit_library(_potential(), _starts(), {}, SETTINGS)
     with pytest.raises(ValueError, match="not in"):
         build_orbit_library(
             _potential(),
             _starts(),
             {"obs": _contributions},
-            KEY,
             SETTINGS,
             save_bundle_ids=(99,),
         )
@@ -209,5 +206,5 @@ def test_invalid_request_fails_before_integration():
 def test_nonfinite_contributions_raise_explicitly():
     with pytest.raises(OrbitIntegrationError, match="Nonfinite contribution"):
         build_orbit_library(
-            _potential(), _starts((10,)), {"bad": lambda _orbit: jnp.nan}, KEY, SETTINGS
+            _potential(), _starts((10,)), {"bad": lambda _orbit: jnp.nan}, SETTINGS
         )

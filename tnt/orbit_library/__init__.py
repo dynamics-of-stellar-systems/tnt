@@ -29,6 +29,7 @@ from tnt.orbit_library.data import (
     OrbitTrajectory,
     TrajectoryReference,
 )
+from tnt.orbit_library.diagnostics import evaluate_energy, evaluate_energy_drift
 from tnt.orbit_library.integration import (
     OrbitIntegrationError,
     OrbitIntegrationSettings,
@@ -57,5 +58,7 @@ __all__ = [
     "build_orbit_dithering",
     "build_orbit_library",
     "build_orbit_sampler",
+    "evaluate_energy",
+    "evaluate_energy_drift",
     "integrate_orbit",
 ]

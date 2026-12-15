@@ -28,15 +28,10 @@ class TrajectoryReference:
 class OrbitIntegrationDiagnostics(eqx.Module):
     """Scalar diagnostics for one orbit, or arrays indexed by bundle/member.
 
-    Energy errors are divided by a characteristic kinetic-energy scale,
-    independent of the potential's arbitrary additive energy zero.
-    ``successful`` requires solver success and finite trajectory/diagnostics;
-    it does not impose an uncalibrated physical energy-error threshold.
+    Success requires solver completion and finite phase-space samples.
     """
 
     successful: jax.Array
-    max_energy_error: jax.Array
-    final_energy_error: jax.Array
     num_steps: jax.Array
     num_accepted_steps: jax.Array
     num_rejected_steps: jax.Array
@@ -47,8 +42,8 @@ class OrbitTrajectory(eqx.Module):
 
     Positions and velocities have shape ``(n_samples, 3)``; times have
     shape ``(n_samples,)``. These arrays can be reduced, optionally written,
-    and released before the next orbit is integrated. Stored times exclude
-    the launch point, following DYNAMITE's offset sampling convention.
+    and released before the next orbit is integrated. Stored times include
+    both the launch and the final integration time.
     """
 
     times: Quantity
@@ -63,14 +58,21 @@ class OrbitTrajectory(eqx.Module):
         self.velocities.ustrip("kpc/Myr")
         self.reference_period.ustrip("Myr")
         n_samples = self.times.shape[0] if self.times.ndim == 1 else -1
-        if n_samples < 1 or self.positions.shape != (n_samples, 3):
+        if n_samples < 2 or self.positions.shape != (n_samples, 3):
             raise ValueError(
-                "Trajectory times/positions must have shapes (n,) and (n, 3)."
+                "Trajectory times/positions must have shapes (n,) and (n, 3), n >= 2."
             )
         if self.velocities.shape != self.positions.shape:
             raise ValueError("Trajectory velocities must have the positions' shape.")
         if self.reference_period.shape != ():
             raise ValueError("A trajectory must have one scalar reference period.")
+
+    @property
+    def time_weights(self) -> jax.Array:
+        """Normalized trapezoidal weights for time averages on the sample axis."""
+        n = self.times.shape[0]
+        weights = jnp.ones(n, dtype=jnp.result_type(self.times.value, 1.0))
+        return weights.at[0].set(0.5).at[-1].set(0.5) / (n - 1)
 
 
 class OrbitInitialConditions(eqx.Module):

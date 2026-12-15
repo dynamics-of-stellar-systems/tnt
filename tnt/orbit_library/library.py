@@ -43,7 +43,6 @@ def build_orbit_library(
     potential: gp.AbstractPotential,
     initial_conditions: OrbitInitialConditions,
     reducers: Mapping[str, OrbitReducer],
-    key: jax.Array,
     settings: OrbitIntegrationSettings = _DEFAULT_SETTINGS,
     *,
     mass_scales: Sequence[float] = (1.0,),
@@ -55,7 +54,8 @@ def build_orbit_library(
     Every reducer receives one temporary trajectory and returns an array
     without a bundle axis. Its array is stacked by bundle in the result.
     Reducers must calculate time-normalized fractions/moments using all
-    samples, including time outside an aperture. They retain ownership of
+    samples, including time outside an aperture. Use trajectory.time_weights
+    for trapezoidal averaging. They retain ownership of
     spatial/velocity bin definitions and units. They must not return raw
     trajectories disguised as contributions. At least one reducer is required.
 
@@ -66,7 +66,7 @@ def build_orbit_library(
 
     Selected base-mass trajectories are saved as NPZ files outside the
     library. Their metadata records the potential, units, initial state,
-    reference period, key, solver/settings, and bundle/member IDs. Existing
+    reference period, solver/settings, and bundle/member IDs. Existing
     files are never overwritten. A library's ``potential_mass_scale`` states
     how these base-mass files relate to its contributions.
 
@@ -88,13 +88,11 @@ def build_orbit_library(
     references = []
     potential_metadata = _potential_metadata(potential) if selected else {}
     for index, bundle_id in enumerate(ids):
-        orbit_key = jax.random.fold_in(key, int(bundle_id))
         trajectory = integrate_orbit(
             potential,
             initial_conditions.positions[index, 0],
             initial_conditions.velocities[index, 0],
             initial_conditions.reference_periods[index, 0],
-            orbit_key,
             settings,
         )
         if not bool(trajectory.diagnostics.successful):
@@ -118,7 +116,6 @@ def build_orbit_library(
                     trajectory,
                     initial_conditions,
                     index,
-                    orbit_key,
                     settings,
                     potential_metadata,
                 )
@@ -205,8 +202,7 @@ def _reduce(
 
 def _potential_metadata(potential: gp.AbstractPotential) -> dict[str, Any]:
     units = {
-        name: str(potential.units[name])
-        for name in ("length", "time", "mass", "angle")
+        name: str(potential.units[name]) for name in ("length", "time", "mass", "angle")
     }
     if isinstance(potential, Mapping):
         return {
@@ -247,7 +243,6 @@ def _write_trajectory(
     trajectory: OrbitTrajectory,
     starts: OrbitInitialConditions,
     index: int,
-    key: jax.Array,
     settings: OrbitIntegrationSettings,
     potential: dict[str, Any],
 ) -> TrajectoryReference:
@@ -255,7 +250,7 @@ def _write_trajectory(
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"bundle-{bundle_id}-member-0.npz"
     metadata = {
-        "schema_version": 1,
+        "schema_version": 2,
         "bundle_id": bundle_id,
         "member_index": 0,
         "frame": "intrinsic_cartesian",
@@ -266,7 +261,7 @@ def _write_trajectory(
         ).hexdigest(),
         "solver": "diffrax.Dopri8",
         "settings": asdict(settings),
-        "random_key": np.asarray(jax.random.key_data(key)).tolist(),
+        "sampling": "uniform_inclusive",
         "position_unit": str(trajectory.positions.unit),
         "velocity_unit": str(trajectory.velocities.unit),
         "time_unit": str(trajectory.times.unit),

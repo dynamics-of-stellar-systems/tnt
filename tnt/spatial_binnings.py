@@ -69,7 +69,7 @@ class SphericalGrid(eqx.Module):
         """Build the grid's cell edges and quadrature nodes.
 
         Args:
-            n_r: Number of radial bins; must be at least 2.
+            n_r: Number of radial bins. Must be at least 3.
             n_theta: Number of polar-angle bins.
             n_phi: Number of azimuthal-angle bins.
             r_min: Inner edge of the logarithmically spaced radial region.

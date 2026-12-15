@@ -28,7 +28,7 @@ class OrbitIntegrationError(RuntimeError):
 class OrbitIntegrationSettings(eqx.Module):
     """Static compilation settings for one Dopri8 solve.
 
-    ``accuracy`` is the relative and absolute tolerance on normalized
+    ``tolerance`` is the relative and absolute tolerance on normalized
     positions/velocities, not on dimensioned coordinates. The normalization
     uses a launch length scale and its reference-period velocity scale.
     ``max_steps`` counts accepted and rejected adaptive steps. These settings
@@ -37,15 +37,16 @@ class OrbitIntegrationSettings(eqx.Module):
 
     orbital_periods: float = eqx.field(static=True, default=200.0)
     n_stored_timesteps: int = eqx.field(static=True, default=50_000)
-    accuracy: float = eqx.field(static=True, default=1e-9)
+    tolerance: float = eqx.field(static=True, default=1e-9)
     max_steps: int = eqx.field(static=True, default=1_000_000)
 
     def __check_init__(self) -> None:
         _positive_number(self.orbital_periods, "orbital_periods")
-        _positive_number(self.accuracy, "accuracy")
-        for name in ("n_stored_timesteps", "max_steps"):
-            if _integer(getattr(self, name), name) < 1:
-                raise ValueError(f"{name} must be positive.")
+        _positive_number(self.tolerance, "tolerance")
+        if _integer(self.n_stored_timesteps, "n_stored_timesteps") < 2:
+            raise ValueError("n_stored_timesteps must be at least 2.")
+        if _integer(self.max_steps, "max_steps") < 1:
+            raise ValueError("max_steps must be positive.")
 
 
 def require_static_potential(potential: gp.AbstractPotential) -> None:
@@ -73,7 +74,8 @@ def require_static_potential(potential: gp.AbstractPotential) -> None:
         return
     name = type(potential).__name__
     known = parameter_schema_is_known(name, None) or name in {
-        "AxisymmetricGaussianPotential", "TriaxialGaussianPotential"
+        "AxisymmetricGaussianPotential",
+        "TriaxialGaussianPotential",
     }
     if not known or getattr(gp, name, None) is not type(potential):
         raise NotImplementedError(f"Static integration is not validated for {name}.")
@@ -95,17 +97,14 @@ def integrate_orbit(
     position: Quantity,
     velocity: Quantity,
     reference_period: Quantity,
-    key: jax.Array,
     settings: OrbitIntegrationSettings = _DEFAULT_SETTINGS,
 ) -> OrbitTrajectory:
     """Integrate one orbit and return uniform-time samples plus diagnostics.
 
-    The solve spans ``settings.orbital_periods * reference_period``. For
-    ``N`` samples, DYNAMITE uses spacing ``duration / (N + 4)`` and first
-    sample ``spacing * (1 + uniform_random_offset)``. The exact solve endpoint
-    is evaluated separately for diagnostics, and is not a histogram sample.
+    Uniform samples include the launch and the exact integration endpoint
+    at ``settings.orbital_periods * reference_period``.
 
-    The caller owns the JAX random key. A failed solver returns diagnostics
+    A failed solver returns diagnostics
     with ``successful=False``; its samples must not be used. Invalid inputs
     raise explicitly, including under JIT. Production orchestration raises
     ``OrbitIntegrationError`` on unsuccessful diagnostics. The numerical
@@ -126,17 +125,17 @@ def integrate_orbit(
         initial, ~jnp.all(jnp.isfinite(initial)), "Initial coordinates must be finite."
     )
     period = eqx.error_if(
-        period, ~jnp.isfinite(period) | (period <= 0),
-        "The reference period must be finite and positive."
+        period,
+        ~jnp.isfinite(period) | (period <= 0),
+        "The reference period must be finite and positive.",
     )
-    return _solve(potential, initial, period, key, settings)
+    return _solve(potential, initial, period, settings)
 
 
 def _solve(
     potential: gp.AbstractPotential,
     initial: jax.Array,
     period: jax.Array,
-    key: jax.Array,
     settings: OrbitIntegrationSettings,
 ) -> OrbitTrajectory:
     length_unit, time_unit = potential.units["length"], potential.units["time"]
@@ -146,8 +145,9 @@ def _solve(
         jnp.linalg.norm(initial[3:]) * period / (2 * jnp.pi),
     )
     length_scale = eqx.error_if(
-        length_scale, ~jnp.isfinite(length_scale) | (length_scale <= 0),
-        "A nonzero finite position or velocity scale is required."
+        length_scale,
+        ~jnp.isfinite(length_scale) | (length_scale <= 0),
+        "A nonzero finite position or velocity scale is required.",
     )
     speed_scale = 2 * jnp.pi * length_scale / period
     scales = jnp.concatenate([jnp.full(3, length_scale), jnp.full(3, speed_scale)])
@@ -156,53 +156,35 @@ def _solve(
     def normalized_rhs(t: jax.Array, y: jax.Array, args: None) -> jax.Array:
         return period * rhs(t * period, y * scales, args) / scales
 
-    step = settings.orbital_periods / (settings.n_stored_timesteps + 4)
-    offset = jax.random.uniform(key, dtype=initial.dtype)
-    sample_times = step * (1 + offset + jnp.arange(settings.n_stored_timesteps))
+    sample_times = jnp.linspace(
+        0.0, settings.orbital_periods, settings.n_stored_timesteps
+    )
     solution = diffrax.diffeqsolve(
-        diffrax.ODETerm(normalized_rhs), diffrax.Dopri8(),
-        t0=0.0, t1=settings.orbital_periods, dt0=None, y0=initial / scales,
-        saveat=diffrax.SaveAt(ts=sample_times, t1=True),
+        diffrax.ODETerm(normalized_rhs),
+        diffrax.Dopri8(),
+        t0=0.0,
+        t1=settings.orbital_periods,
+        dt0=None,
+        y0=initial / scales,
+        saveat=diffrax.SaveAt(ts=sample_times),
         stepsize_controller=diffrax.PIDController(
-            rtol=settings.accuracy, atol=settings.accuracy
+            rtol=settings.tolerance, atol=settings.tolerance
         ),
-        max_steps=settings.max_steps, throw=False,
+        max_steps=settings.max_steps,
+        throw=False,
     )
     states = solution.ys * scales
-    diagnostics = _diagnostics(potential, initial, states, speed_scale, solution)
-    return OrbitTrajectory(
-        times=Quantity(sample_times * period, time_unit),
-        positions=Quantity(states[:-1, :3], length_unit),
-        velocities=Quantity(states[:-1, 3:], speed_unit),
-        reference_period=Quantity(period, time_unit), diagnostics=diagnostics,
-    )
-
-
-def _diagnostics(
-    potential: gp.AbstractPotential,
-    initial: jax.Array,
-    states: jax.Array,
-    speed_scale: jax.Array,
-    solution: diffrax.Solution,
-) -> OrbitIntegrationDiagnostics:
-    length_unit, time_unit = potential.units["length"], potential.units["time"]
-    all_states = jnp.concatenate([initial[None, :], states])
-
-    def specific_energy(state: jax.Array) -> jax.Array:
-        phi = potential.potential(
-            Quantity(state[:3], length_unit), Quantity(0.0, time_unit)
-        ).ustrip(length_unit**2 / time_unit**2)
-        return phi + 0.5 * jnp.sum(state[3:] ** 2)
-
-    # Bound Gaussian quadrature intermediates independently of the number of
-    # saved states. Include the launch and endpoint in the same energy check.
-    energy = jax.lax.map(specific_energy, all_states, batch_size=128)
-    errors = jnp.abs(energy[1:] - energy[0]) / speed_scale**2
-    finite = jnp.all(jnp.isfinite(states)) & jnp.all(jnp.isfinite(errors))
-    return OrbitIntegrationDiagnostics(
-        successful=(solution.result == diffrax.RESULTS.successful) & finite,
-        max_energy_error=jnp.max(errors), final_energy_error=errors[-1],
+    diagnostics = OrbitIntegrationDiagnostics(
+        successful=(solution.result == diffrax.RESULTS.successful)
+        & jnp.all(jnp.isfinite(states)),
         num_steps=jnp.asarray(solution.stats["num_steps"]),
         num_accepted_steps=jnp.asarray(solution.stats["num_accepted_steps"]),
         num_rejected_steps=jnp.asarray(solution.stats["num_rejected_steps"]),
+    )
+    return OrbitTrajectory(
+        times=Quantity(sample_times * period, time_unit),
+        positions=Quantity(states[:, :3], length_unit),
+        velocities=Quantity(states[:, 3:], speed_unit),
+        reference_period=Quantity(period, time_unit),
+        diagnostics=diagnostics,
     )

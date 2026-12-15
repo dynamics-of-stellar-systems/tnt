@@ -195,11 +195,7 @@ def test_model_iterator_runs_against_the_resolved_example_configuration(
         == (resolved["io_settings"]["input_directory"])
     )
     assert manifest["configuration"]["output_directory"] == str(output)
-    assert manifest["randomness"] == {
-        "configured_orbit_library_seed": 4242,
-        "effective_orbit_library_seed": 4242,
-        "status": "fixed",
-    }
+    assert "randomness" not in manifest
     models_path = output / resolved["io_settings"]["all_models_file"]
     log_path = RunConfigLog.path_for(manifest_path)
     ModelSearchState(models, config_log).write(models_path, log_path)
@@ -332,7 +328,7 @@ def test_potential_to_galax_succeeds_against_the_resolved_example_configuration(
     each work in isolation.
     """
     source = yaml.safe_load(example_configuration_path.read_text())
-    source.setdefault("numerics_settings", {})["gaussian_potential_quad_order"] = order
+    source.setdefault("mge_settings", {})["potential_quad_order"] = order
     example_configuration_path.write_text(yaml.safe_dump(source))
     config = Configuration().read(example_configuration_path, workspace_root=tmp_path)
     unit_system = config.unit_systems.internal

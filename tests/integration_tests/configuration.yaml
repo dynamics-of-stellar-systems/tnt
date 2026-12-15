@@ -103,6 +103,12 @@ population_data:
     data_file: "populations.ecsv"
     binning: "kinset1_binning"
 
+mge_settings:
+  intrinsic_mass_grid:
+    n_r: 10
+    n_theta: 6
+    n_phi: 6
+
 orbit_library_settings:
   orbit_sampler:
     type: "StationaryGrid"
@@ -114,15 +120,9 @@ orbit_library_settings:
   dithering:
     type: "Cubic"
     n_dither: 1
-  quad_nr: 10
-  quad_nth: 6
-  quad_nph: 6
   orbital_periods: 200
   n_stored_timesteps: 50000
-  starting_orbit: 1
-  accuracy: 1.0e-5
-  # A nonnegative integer is an explicit reproducible seed.
-  random_seed: 4242
+  tolerance: 1.0e-5
 
 weight_solver_settings:
   type: "NNLS"

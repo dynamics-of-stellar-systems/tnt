@@ -13,19 +13,17 @@ are implemented. Automatic observational projection and model-search wiring
 
 ## Single-orbit integration
 
-`integrate_orbit(potential, position, velocity, reference_period, key, settings)`
+`integrate_orbit(potential, position, velocity, reference_period, settings)`
 integrates an already-built Galax potential with Diffrax `Dopri8` and returns
 a separate `OrbitTrajectory`. `OrbitIntegrationSettings` defaults to 200
-reference periods, 50,000 samples, normalized accuracy `1e-9`, and a maximum
+reference periods, 50,000 samples, normalized tolerance `1e-9`, and a maximum
 of one million adaptive steps. The packaged configuration uses the same
-`orbit_library_settings.accuracy` default. Explicit user values remain valid
+`orbit_library_settings.tolerance` default. Explicit user values remain valid
 overrides. Automatic configuration-to-integration wiring is still unfinished;
 direct Python calls use `OrbitIntegrationSettings`. These
 defaults are working development settings, not a certified energy-error target.
 
-Accuracy is resume-critical. When resuming a model set whose configuration
-inherited the former `1e-5` default, explicitly retain that value; changing
-the resolved accuracy requires a separate model set.
+Changing the resolved tolerance requires a separate model set.
 
 The solve covers `orbital_periods * reference_period`. All three grid samplers
 derive from `EnergyShellOrbitSampler`. For each logarithmically spaced shell
@@ -45,23 +43,37 @@ The boundary sampler still refines its internal search timescale at the inner
 tube boundary. Its exported integration durations therefore differ from those
 computed with the earlier refined boundary periods.
 
-Sampling follows DYNAMITE: for `N` samples and duration `D`, sample spacing is
-`D/(N+4)` and the first sample is at `(1+u)` spacings, with `u` drawn from the
-explicit JAX key. Adaptive solver steps are not retained as histogram samples.
-The exact integration endpoint is evaluated separately for diagnostics.
+For duration `D`, the `N = n_stored_timesteps` samples include both endpoints,
+with spacing `D/(N-1)`. At least two samples are required. The first state
+is the launch and the last is the endpoint. Sampling is deterministic and
+requires no random key. The solver still chooses its adaptive steps independently.
+For time averages, `trajectory.time_weights` provides normalized trapezoidal
+weights. Each endpoint has half the weight of an interior sample. Reducers
+choose whether to apply these weights.
+
 `Dopri8` is an 8/7 method, not DYNAMITE's DOP853; convergence rather than
 identical adaptive steps is the comparison target.
 
 The solve normalizes positions and velocities using a launch length scale
 and its reference-period velocity scale. Tolerances therefore do not depend
 on whether equivalent coordinates are expressed in pc/yr or kpc/Myr.
-Diagnostics report solver success, adaptive step counts, and maximum/final
-energy drift divided by the squared characteristic speed. This avoids
-division by the initial energy, which can be zero by convention. Maximum
-drift includes the saved samples and endpoint, not all internal solver stages.
-Forward energy evaluation includes the launch and runs in batches of at most 128
-states, keeping Gaussian quadrature intermediates independent of the total
-sample count. All configured samples and the exact endpoint remain included.
+Integration diagnostics report success and attempted, accepted and rejected
+step counts. To check a successful trajectory in its original potential, use
+
+```python
+from tnt.orbit_library import evaluate_energy, evaluate_energy_drift
+
+energy = evaluate_energy(potential, trajectory)
+drift = evaluate_energy_drift(potential, trajectory)
+maximum, final = drift.max(), drift[-1]
+```
+
+Each call evaluates the physical potential at the stored positions in blocks
+of up to 128 samples. The first returns specific energies with units. The
+second returns absolute changes from the initial energy divided by the squared
+characteristic speed, which remains usable for a zero-energy launch. Request
+only the quantity you need to avoid evaluating the potential twice.
+
 An unsuccessful trajectory must not be reduced or saved as a valid orbit.
 No automatic retry or substitute orbit is used.
 
@@ -78,7 +90,7 @@ first. Galax can create constant arrays during import; enabling JAX float64
 later does not promote existing float32 constants. The scientific tests set
 the precision before importing Galax, as in the existing sampler test suite.
 
-The default `accuracy=1e-9` is intended for float64 calculations.
+The default `tolerance=1e-9` is intended for float64 calculations.
 [Diffrax's solver guidance](https://docs.kidger.site/diffrax/usage/how-to-choose-a-solver/#stiff-problems)
 recommends 64-bit precision for tolerances around `1e-8` or tighter; using
 float32 can cause excessive solver steps and non-finite gradients. This
@@ -103,7 +115,7 @@ A separate controlled integration benchmark now covers 70 paired runs over
 twelve shared launches and 120 force probes, including tolerance sweeps,
 200/400-period runs, matched native parameters, and Gaussian quadrature
 controls. The benchmark originally recommended explicit
-`OrbitIntegrationSettings(accuracy=1e-8)` while the code default was `1e-5`.
+`OrbitIntegrationSettings(tolerance=1e-8)` while the code default was `1e-5`.
 The working default was subsequently changed to `1e-9`: the largest normalized
 energy drift across the twelve 200-period launches decreases from `2.04e-2`
 at `1e-5`, to `1.52e-5` at `1e-8`, to `6.76e-7` at `1e-9`. Moving from
@@ -136,7 +148,7 @@ lives in the separate `tnt-dynamite-comparison` repository's
 ## Library assembly and optional trajectories
 
 `build_orbit_library` takes an already-built Galax potential, typed initial
-conditions, named reducer functions, an explicit JAX key, and integration
+conditions, named reducer functions and integration
 settings. It integrates one orbit at a time. A reducer consumes a temporary
 `OrbitTrajectory` and returns one orbit's contribution array, without a bundle
 axis. The builder stacks those results into `OrbitLibrary.contributions` and
@@ -151,20 +163,17 @@ named `sampler`, this produces an illustrative spatial fraction per bundle:
 ```python
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 from tnt.orbit_library import OrbitIntegrationSettings, build_orbit_library
 
 starts = sampler.generate_initial_conditions(potential)
 
 def positive_x_fraction(trajectory):
-    return jnp.mean(trajectory.positions.ustrip("kpc")[:, 0] > 0)
+    return trajectory.time_weights @ (trajectory.positions.ustrip("kpc")[:, 0] > 0)
 
 libraries = build_orbit_library(
     potential,
     starts,
     {"positive_x_fraction": positive_x_fraction},
-    jax.random.key(42),
     OrbitIntegrationSettings(orbital_periods=200),
     mass_scales=(1.0, 2.0),
     trajectory_directory=Path("orbit-trajectories"),
@@ -185,7 +194,7 @@ For scale `s`, the same temporary positions, velocities multiplied by
 `sqrt(s)`, and times divided by `sqrt(s)` are passed to each reducer. No
 integration is repeated, and no already-binned velocity counts are rescaled.
 This requires the same spatial shape with every component's mass scaled
-together. The diagnostics' dimensionless energy errors remain invariant.
+together. Evaluate energy at each scale using the corresponding potential.
 
 Only requested bundle IDs are written to separate
 `bundle-<id>-member-0.npz` files. `OrbitLibrary.trajectories` contains small
@@ -199,14 +208,14 @@ The NPZ record contains times, positions, velocities, the original launch
 coordinates, and a JSON `metadata` scalar. Metadata records the intrinsic
 Cartesian frame, units, reference period, bundle/member IDs, Dopri8 settings,
 the exact Galax potential's components/constant parameters/constants, a
-potential fingerprint, diagnostics, and the per-orbit random key. Load with
+potential fingerprint, solver diagnostics and the sampling convention (schema 2). Load with
 `numpy.load(path, allow_pickle=False)` and decode the metadata with `json.loads`.
 Gaussian potential metadata includes its actual quadrature `integration_order`,
 so changing force quadrature also changes the saved potential fingerprint.
 This is diagnostic output, not a resumable model-search checkpoint format.
 
-Bundle IDs are zero-based and stable. Folding the supplied key with each ID
-preserves that orbit's sampling when a subset is integrated. No files are
+Bundle IDs are zero-based and stable. Integrating a subset preserves each
+orbit’s sampling times. No files are
 written by default. Solver failure or nonfinite reducer output raises
 `OrbitIntegrationError`; no substitute contribution is returned. A later
 failure can leave previously completed selected trajectory files on disk;

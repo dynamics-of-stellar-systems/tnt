@@ -1,12 +1,9 @@
 """Numerical regression checks independent of DYNAMITE's implementation."""
 
-from types import SimpleNamespace
-
 import jax
 
 jax.config.update("jax_enable_x64", True)
 
-import diffrax
 import equinox as eqx
 import galax.potential as gp
 import jax.numpy as jnp
@@ -15,11 +12,16 @@ import pytest
 from galax.potential.params import LinearParameter
 from unxt import Quantity, unitsystem
 
-from tnt.orbit_library import OrbitIntegrationSettings, integrate_orbit
-from tnt.orbit_library.integration import _diagnostics
+from tnt.orbit_library import (
+    OrbitIntegrationDiagnostics,
+    OrbitIntegrationSettings,
+    OrbitTrajectory,
+    evaluate_energy,
+    evaluate_energy_drift,
+    integrate_orbit,
+)
 
 UNITS = unitsystem("kpc", "Myr", "Msun", "rad")
-KEY = jax.random.key(17)
 
 
 def _harmonic(units=UNITS):
@@ -28,9 +30,11 @@ def _harmonic(units=UNITS):
 
 def test_harmonic_orbit_matches_analytic_solution_over_200_reference_periods():
     orbit = integrate_orbit(
-        _harmonic(), Quantity([1.0, 0.0, 0.0], "kpc"),
-        Quantity([0.0, 1.0, 0.0], "kpc/Myr"), Quantity(2 * jnp.pi, "Myr"), KEY,
-        OrbitIntegrationSettings(n_stored_timesteps=600, accuracy=1e-10),
+        _harmonic(),
+        Quantity([1.0, 0.0, 0.0], "kpc"),
+        Quantity([0.0, 1.0, 0.0], "kpc/Myr"),
+        Quantity(2 * jnp.pi, "Myr"),
+        OrbitIntegrationSettings(n_stored_timesteps=600, tolerance=1e-10),
     )
     assert bool(orbit.diagnostics.successful)
     times = orbit.times.ustrip("Myr")
@@ -40,57 +44,86 @@ def test_harmonic_orbit_matches_analytic_solution_over_200_reference_periods():
     np.testing.assert_allclose(
         orbit.velocities.ustrip("kpc/Myr"), expected_v, atol=2e-6
     )
-    assert float(orbit.diagnostics.max_energy_error) < 2e-7
+    assert float(evaluate_energy_drift(_harmonic(), orbit).max()) < 2e-7
     angular_momentum = jnp.cross(
         orbit.positions.ustrip("kpc"), orbit.velocities.ustrip("kpc/Myr")
     )
     np.testing.assert_allclose(angular_momentum[:, 2], 1.0, atol=4e-7)
 
 
-def test_sampling_uses_the_supplied_clock_and_reproducible_dynamite_offset():
+def test_sampling_includes_both_endpoints():
     settings = OrbitIntegrationSettings(orbital_periods=3, n_stored_timesteps=12)
     orbit = integrate_orbit(
-        _harmonic(), Quantity([1, 0, 0], "kpc"), Quantity([0, 0, 0], "km/s"),
-        Quantity(2.0, "Myr"), KEY, settings,
+        _harmonic(),
+        Quantity([1, 0, 0], "kpc"),
+        Quantity([0, 0, 0], "km/s"),
+        Quantity(2.0, "Myr"),
+        settings,
     )
     times = orbit.times.ustrip("Myr")
-    spacing = 6.0 / 16
-    np.testing.assert_allclose(jnp.diff(times), spacing, rtol=1e-13)
-    assert spacing <= float(times[0]) < 2 * spacing
-    assert float(times[-1]) < 6.0
-    expected_first = spacing * (1 + jax.random.uniform(KEY, dtype=jnp.float64))
-    np.testing.assert_allclose(times[0], expected_first, rtol=1e-13)
+    np.testing.assert_allclose(times, np.linspace(0, 6, 12))
+    np.testing.assert_allclose(
+        orbit.positions.ustrip("kpc")[[0, -1], 0], [1, np.cos(6)], atol=1e-8
+    )
+    np.testing.assert_allclose(
+        orbit.time_weights, np.array([0.5] + [1] * 10 + [0.5]) / 11
+    )
+    np.testing.assert_allclose(orbit.time_weights @ times, 3.0)
+
+
+def test_sampling_requires_two_endpoints():
+    with pytest.raises(ValueError, match="at least 2"):
+        OrbitIntegrationSettings(n_stored_timesteps=1)
+    orbit = integrate_orbit(
+        _harmonic(),
+        Quantity([1.0, 0.0, 0.0], "kpc"),
+        Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+        Quantity(2.0, "Myr"),
+        OrbitIntegrationSettings(orbital_periods=1, n_stored_timesteps=2),
+    )
+    np.testing.assert_array_equal(orbit.times.ustrip("Myr"), [0, 2])
+    np.testing.assert_array_equal(orbit.time_weights, [0.5, 0.5])
 
 
 def test_integration_and_tolerances_are_invariant_to_internal_and_input_units():
     settings = OrbitIntegrationSettings(
-        orbital_periods=2, n_stored_timesteps=35, accuracy=1e-11
+        orbital_periods=2, n_stored_timesteps=35, tolerance=1e-11
     )
     first = integrate_orbit(
-        _harmonic(), Quantity([1.0, 0.0, 0.0], "kpc"),
-        Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(2 * jnp.pi, "Myr"),
-        KEY, settings,
+        _harmonic(),
+        Quantity([1.0, 0.0, 0.0], "kpc"),
+        Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+        Quantity(2 * jnp.pi, "Myr"),
+        settings,
     )
     second = integrate_orbit(
         _harmonic(unitsystem("pc", "yr", "Msun", "rad")),
-        Quantity([1000.0, 0.0, 0.0], "pc"), Quantity([0.0, 0.0, 0.0], "km/s"),
-        Quantity(2 * jnp.pi * 1e6, "yr"), KEY, settings,
+        Quantity([1000.0, 0.0, 0.0], "pc"),
+        Quantity([0.0, 0.0, 0.0], "km/s"),
+        Quantity(2 * jnp.pi * 1e6, "yr"),
+        settings,
     )
     np.testing.assert_allclose(
-        first.positions.ustrip("kpc"), second.positions.ustrip("kpc"),
-        rtol=0, atol=2e-8,
+        first.positions.ustrip("kpc"),
+        second.positions.ustrip("kpc"),
+        rtol=0,
+        atol=2e-8,
     )
     np.testing.assert_allclose(
-        first.times.ustrip("Myr"), second.times.ustrip("Myr"), rtol=1e-13,
+        first.times.ustrip("Myr"),
+        second.times.ustrip("Myr"),
+        rtol=1e-13,
     )
     # Roundoff can change accepted adaptive steps; both physical solutions
     # must satisfy the same accuracy bound, including near a zero crossing.
     for trajectory in (first, second):
         np.testing.assert_allclose(
             trajectory.positions.ustrip("kpc")[:, 0],
-            jnp.cos(trajectory.times.ustrip("Myr")), rtol=0, atol=2e-8,
+            jnp.cos(trajectory.times.ustrip("Myr")),
+            rtol=0,
+            atol=2e-8,
         )
-        assert float(trajectory.diagnostics.max_energy_error) < 2e-8
+        assert float(evaluate_energy_drift(_harmonic(), trajectory).max()) < 2e-8
 
 
 def test_zero_total_energy_is_a_valid_initial_condition():
@@ -101,20 +134,24 @@ def test_zero_total_energy_is_a_valid_initial_condition():
     phi = potential.potential(position, Quantity(0.0, "Myr")).ustrip("kpc2/Myr2")
     speed = jnp.sqrt(-2 * phi)
     orbit = integrate_orbit(
-        potential, position, Quantity(jnp.array([0.0, speed, 0.0]), "kpc/Myr"),
-        Quantity(5.0, "Myr"), KEY,
+        potential,
+        position,
+        Quantity(jnp.array([0.0, speed, 0.0]), "kpc/Myr"),
+        Quantity(5.0, "Myr"),
         OrbitIntegrationSettings(
-            orbital_periods=2, n_stored_timesteps=50, accuracy=1e-9
+            orbital_periods=2, n_stored_timesteps=50, tolerance=1e-9
         ),
     )
     assert bool(orbit.diagnostics.successful)
-    assert float(orbit.diagnostics.max_energy_error) < 1e-7
+    assert float(evaluate_energy_drift(potential, orbit).max()) < 1e-7
 
 
 def test_step_exhaustion_is_explicitly_unsuccessful():
     orbit = integrate_orbit(
-        _harmonic(), Quantity([1.0, 0.0, 0.0], "kpc"),
-        Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(6.0, "Myr"), KEY,
+        _harmonic(),
+        Quantity([1.0, 0.0, 0.0], "kpc"),
+        Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+        Quantity(6.0, "Myr"),
         OrbitIntegrationSettings(n_stored_timesteps=10, max_steps=1),
     )
     assert not bool(orbit.diagnostics.successful)
@@ -124,8 +161,12 @@ def test_step_exhaustion_is_explicitly_unsuccessful():
 @pytest.mark.parametrize("n_states", [10, 127, 260])
 def test_energy_diagnostics_match_direct_evaluation_including_endpoint(n_states):
     potential = gp.TriaxialGaussianPotential(
-        m_tot=Quantity(1e10, "Msun"), r_s=Quantity(1.0, "kpc"),
-        q1=0.8, q2=0.6, integration_order=100, units=UNITS,
+        m_tot=Quantity(1e10, "Msun"),
+        r_s=Quantity(1.0, "kpc"),
+        q1=0.8,
+        q2=0.6,
+        integration_order=100,
+        units=UNITS,
     )
     initial = jnp.array([1.0, 0.2, 0.3, 0.01, 0.1, 0.0])
     states = jnp.zeros((n_states, 6)).at[:, 0].set(jnp.linspace(0.5, 2, n_states))
@@ -136,37 +177,38 @@ def test_energy_diagnostics_match_direct_evaluation_including_endpoint(n_states)
         Quantity(all_states[:, :3], "kpc"), Quantity(0.0, "Myr")
     ).ustrip("kpc2/Myr2")
     energies = phi + 0.5 * jnp.sum(all_states[:, 3:] ** 2, axis=-1)
-    expected = jnp.abs(energies[1:] - energies[0]) / 0.3**2
-    assert int(jnp.argmax(expected)) == n_states - 1
-    solution = SimpleNamespace(
-        result=diffrax.RESULTS.successful,
-        stats={"num_steps": 3, "num_accepted_steps": 2, "num_rejected_steps": 1},
+    period = 2 * np.pi * jnp.linalg.norm(initial[:3]) / 0.3
+    trajectory = OrbitTrajectory(
+        times=Quantity(jnp.arange(n_states + 1), "Myr"),
+        positions=Quantity(all_states[:, :3], "kpc"),
+        velocities=Quantity(all_states[:, 3:], "kpc/Myr"),
+        reference_period=Quantity(period, "Myr"),
+        diagnostics=OrbitIntegrationDiagnostics(
+            jnp.asarray(True), jnp.asarray(3), jnp.asarray(2), jnp.asarray(1)
+        ),
     )
-    diagnostics = _diagnostics(
-        potential, initial, states, jnp.asarray(0.3), solution
-    )
-    assert bool(diagnostics.successful)
+    expected = jnp.abs(energies - energies[0]) / 0.3**2
+    assert int(jnp.argmax(expected)) == n_states
     np.testing.assert_allclose(
-        diagnostics.max_energy_error, expected.max(), rtol=1e-12, atol=1e-14
+        evaluate_energy(potential, trajectory).ustrip("kpc2/Myr2"), energies, rtol=1e-12
     )
     np.testing.assert_allclose(
-        diagnostics.final_energy_error, expected[-1], rtol=1e-12, atol=1e-14
+        evaluate_energy_drift(potential, trajectory), expected, rtol=1e-12, atol=1e-14
     )
-    assert int(diagnostics.num_steps) == 3
-    assert int(diagnostics.num_accepted_steps) == 2
-    assert int(diagnostics.num_rejected_steps) == 1
 
 
 def test_kernel_differentiates_through_initial_conditions():
     settings = OrbitIntegrationSettings(
-        orbital_periods=0.3, n_stored_timesteps=12, accuracy=1e-10
+        orbital_periods=0.3, n_stored_timesteps=12, tolerance=1e-10
     )
 
     def final_x(amplitude):
         orbit = integrate_orbit(
-            _harmonic(), Quantity(jnp.array([amplitude, 0.0, 0.0]), "kpc"),
-            Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(2 * jnp.pi, "Myr"),
-            KEY, settings,
+            _harmonic(),
+            Quantity(jnp.array([amplitude, 0.0, 0.0]), "kpc"),
+            Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+            Quantity(2 * jnp.pi, "Myr"),
+            settings,
         )
         return orbit.positions.ustrip("kpc")[-1, 0]
 
@@ -176,7 +218,7 @@ def test_kernel_differentiates_through_initial_conditions():
 
 def test_kernel_differentiates_through_potential_parameters():
     settings = OrbitIntegrationSettings(
-        orbital_periods=0.3, n_stored_timesteps=12, accuracy=1e-10
+        orbital_periods=0.3, n_stored_timesteps=12, tolerance=1e-10
     )
 
     def final_x(omega):
@@ -184,17 +226,17 @@ def test_kernel_differentiates_through_potential_parameters():
             omega=Quantity(omega, "1/Myr"), units=UNITS
         )
         orbit = integrate_orbit(
-            potential, Quantity([1.0, 0.0, 0.0], "kpc"),
-            Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(2 * jnp.pi, "Myr"),
-            KEY, settings,
+            potential,
+            Quantity([1.0, 0.0, 0.0], "kpc"),
+            Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+            Quantity(2 * jnp.pi, "Myr"),
+            settings,
         )
         return orbit.positions.ustrip("kpc")[-1, 0]
 
     omega = jnp.asarray(1.3)
     value, derivative = eqx.filter_value_and_grad(final_x)(omega)
-    last_time = (0.3 * 2 * jnp.pi / 16) * (
-        12 + jax.random.uniform(KEY, dtype=jnp.float64)
-    )
+    last_time = 0.3 * 2 * jnp.pi
     np.testing.assert_allclose(value, jnp.cos(omega * last_time), atol=1e-8)
     np.testing.assert_allclose(
         derivative, -last_time * jnp.sin(omega * last_time), rtol=1e-7, atol=1e-8
@@ -208,10 +250,12 @@ def test_eccentric_kepler_orbit_matches_the_analytic_ellipse():
     period = 2 * np.pi / np.sqrt(mu)  # semi-major axis = 1 kpc
     speed = np.sqrt(mu * (1 + eccentricity) / (1 - eccentricity))
     orbit = integrate_orbit(
-        potential, Quantity([1 - eccentricity, 0.0, 0.0], "kpc"),
-        Quantity([0.0, speed, 0.0], "kpc/Myr"), Quantity(period, "Myr"), KEY,
+        potential,
+        Quantity([1 - eccentricity, 0.0, 0.0], "kpc"),
+        Quantity([0.0, speed, 0.0], "kpc/Myr"),
+        Quantity(period, "Myr"),
         OrbitIntegrationSettings(
-            orbital_periods=20, n_stored_timesteps=600, accuracy=1e-11
+            orbital_periods=20, n_stored_timesteps=600, tolerance=1e-11
         ),
     )
     mean_anomaly = np.mod(2 * np.pi * orbit.times.ustrip("Myr") / period, 2 * np.pi)
@@ -220,29 +264,36 @@ def test_eccentric_kepler_orbit_matches_the_analytic_ellipse():
         eccentric_anomaly -= (
             eccentric_anomaly - eccentricity * np.sin(eccentric_anomaly) - mean_anomaly
         ) / (1 - eccentricity * np.cos(eccentric_anomaly))
-    expected = np.stack([
-        np.cos(eccentric_anomaly) - eccentricity,
-        np.sqrt(1 - eccentricity**2) * np.sin(eccentric_anomaly),
-        np.zeros_like(eccentric_anomaly),
-    ], axis=-1)
+    expected = np.stack(
+        [
+            np.cos(eccentric_anomaly) - eccentricity,
+            np.sqrt(1 - eccentricity**2) * np.sin(eccentric_anomaly),
+            np.zeros_like(eccentric_anomaly),
+        ],
+        axis=-1,
+    )
     assert bool(orbit.diagnostics.successful)
     np.testing.assert_allclose(
         orbit.positions.ustrip("kpc"), expected, rtol=0, atol=1e-5
     )
-    assert float(orbit.diagnostics.max_energy_error) < 1e-7
+    assert float(evaluate_energy_drift(potential, orbit).max()) < 1e-7
 
 
 def test_time_dependent_parameters_are_rejected():
     potential = gp.HarmonicOscillatorPotential(
         omega=LinearParameter(
             slope=Quantity(0.1, "1/Myr2"),
-            point_time=Quantity(0.0, "Myr"), point_value=Quantity(1.0, "1/Myr"),
-        ), units=UNITS,
+            point_time=Quantity(0.0, "Myr"),
+            point_value=Quantity(1.0, "1/Myr"),
+        ),
+        units=UNITS,
     )
     with pytest.raises(NotImplementedError, match="Time-dependent"):
         integrate_orbit(
-            potential, Quantity([1.0, 0.0, 0.0], "kpc"),
-            Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(6.0, "Myr"), KEY,
+            potential,
+            Quantity([1.0, 0.0, 0.0], "kpc"),
+            Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+            Quantity(6.0, "Myr"),
         )
 
 
@@ -252,8 +303,10 @@ def test_rotating_bar_is_rejected_even_with_constant_parameter_objects():
     )
     with pytest.raises(NotImplementedError, match="Rotating bar"):
         integrate_orbit(
-            potential, Quantity([1.0, 0.0, 0.0], "kpc"),
-            Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(6.0, "Myr"), KEY,
+            potential,
+            Quantity([1.0, 0.0, 0.0], "kpc"),
+            Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+            Quantity(6.0, "Myr"),
         )
 
 
@@ -261,7 +314,9 @@ def test_rotating_bar_is_rejected_even_with_constant_parameter_objects():
 def test_invalid_reference_period_is_rejected(bad_period):
     with pytest.raises(Exception, match="reference period"):
         integrate_orbit(
-            _harmonic(), Quantity([1.0, 0.0, 0.0], "kpc"),
-            Quantity([0.0, 0.0, 0.0], "kpc/Myr"), Quantity(bad_period, "Myr"),
-            KEY, OrbitIntegrationSettings(n_stored_timesteps=5),
+            _harmonic(),
+            Quantity([1.0, 0.0, 0.0], "kpc"),
+            Quantity([0.0, 0.0, 0.0], "kpc/Myr"),
+            Quantity(bad_period, "Myr"),
+            OrbitIntegrationSettings(n_stored_timesteps=5),
         )

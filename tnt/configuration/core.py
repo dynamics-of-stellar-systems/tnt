@@ -559,17 +559,6 @@ def _build_run_manifest(
 ) -> ConfigDict:
     """Build provenance for this concrete TNT run."""
     io_settings = _optional_mapping(runtime_config, "io_settings", "configuration")
-    orbit_settings = _optional_mapping(
-        runtime_config,
-        "orbit_library_settings",
-        "configuration",
-    )
-    configured_seed = orbit_settings.get("random_seed")
-    effective_seed = (
-        configured_seed
-        if isinstance(configured_seed, int) and configured_seed >= 0
-        else None
-    )
     return {
         "manifest_version": 3,
         "run_id": run_id,
@@ -604,11 +593,6 @@ def _build_run_manifest(
             "logfile": str(logfile_path.resolve()) if logfile_path else None,
             "input_directory": io_settings["input_directory"],
             "output_directory": io_settings["output_directory"],
-        },
-        "randomness": {
-            "configured_orbit_library_seed": configured_seed,
-            "effective_orbit_library_seed": effective_seed,
-            "status": "fixed" if effective_seed is not None else "pending_generation",
         },
     }
 

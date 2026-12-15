@@ -41,10 +41,10 @@ def _config(input_directory: Path) -> dict[str, object]:
         "mge_settings": {
             "intrinsic_mass_quad_order": 10,
             "projected_mass_quad_order": 10,
+            "potential_quad_order": 800,
         },
         "numerics_settings": {
             "jax_enable_x64": True,
-            "gaussian_potential_quad_order": 800,
             "model_comparison_relative_tolerance": 1.0e-10,
             "constraint_error_floors": {
                 "total_mass": 1.0e-8,
@@ -101,7 +101,7 @@ def _config(input_directory: Path) -> dict[str, object]:
                 "data_file": "pop.ecsv",
             }
         },
-        "orbit_library_settings": {"random_seed": 42, "accuracy": 1.0e-5},
+        "orbit_library_settings": {"tolerance": 1.0e-5},
         "weight_solver_settings": {"type": "NNLS", "regularisation": 0},
         "parameter_space_settings": {
             "generator_type": "GridSearch",
@@ -355,9 +355,9 @@ def test_critical_projection_preserves_declarations_but_excludes_parameter_units
             "critical_configuration.mge_settings.intrinsic_mass_quad_order",
         ),
         (
-            "numerics_settings",
-            lambda value: value.update(gaussian_potential_quad_order=400),
-            "critical_configuration.numerics_settings.gaussian_potential_quad_order",
+            "mge_settings",
+            lambda value: value.update(potential_quad_order=400),
+            "critical_configuration.mge_settings.potential_quad_order",
         ),
         (
             "MGEs",
@@ -381,8 +381,8 @@ def test_critical_projection_preserves_declarations_but_excludes_parameter_units
         ),
         (
             "orbit_library_settings",
-            lambda value: value.update(accuracy=2.0e-5),
-            "critical_configuration.orbit_library_settings.accuracy",
+            lambda value: value.update(tolerance=2.0e-5),
+            "critical_configuration.orbit_library_settings.tolerance",
         ),
         (
             "weight_solver_settings",
@@ -519,23 +519,6 @@ def test_resume_rejects_missing_declared_potential_parameter_column(
             models,
             "kinchi2",
         )
-
-
-def test_resume_allows_negative_orbit_seed(
-    tmp_path: Path,
-) -> None:
-    input_directory = tmp_path / "input"
-    _write_inputs(input_directory)
-    config = _config(input_directory)
-    config["orbit_library_settings"]["random_seed"] = -1
-    baseline_run = _run(tmp_path, 0, config)
-
-    ensure_resume_compatible(
-        _critical_configuration(config),
-        baseline_run,
-        AllModels(),
-        "kinchi2",
-    )
 
 
 def test_resume_allows_a_legacy_generator_settings_archive_against_current_prior(

@@ -15,8 +15,6 @@ from tnt.orbit_library import (
 def _diagnostics(shape=()):
     return OrbitIntegrationDiagnostics(
         successful=jnp.ones(shape, dtype=bool),
-        max_energy_error=jnp.zeros(shape),
-        final_energy_error=jnp.zeros(shape),
         num_steps=jnp.ones(shape, dtype=int),
         num_accepted_steps=jnp.ones(shape, dtype=int),
         num_rejected_steps=jnp.zeros(shape, dtype=int),

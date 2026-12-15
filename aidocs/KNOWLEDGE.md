@@ -121,8 +121,8 @@
   `8.95e-12`. This is a sampled envelope, not an enforced domain or guarantee.
   Warm CPU force cost is about 3x order 200; full orbit timing, GPU throughput,
   more extreme shapes/radii, and parameter-derivative accuracy remain open.
-  Configure `numerics_settings.gaussian_potential_quad_order` (positive
-  integer, default 800), independently of orbit `accuracy` and mass-bin
+  Configure `mge_settings.potential_quad_order` (positive
+  integer, default 800), independently of orbit `tolerance` and mass-bin
   quadratures. `ModelIterator.from_configuration` passes it to
   `Potential.resolve(..., gaussian_potential_quad_order=...)`, then component
   resolution retains static `integration_order` through construction and
@@ -175,10 +175,10 @@
 - `orbit_library.integration.integrate_orbit` is the standalone JIT-compatible
   Dopri8 kernel for explicit unitful launch coordinates and reference clocks.
   Its static settings default to 200 reference periods and 50,000 uniformly
-  spaced samples with DYNAMITE's random sampling offset (`D/(N+4)` spacing).
+  spaced samples including both endpoints (`D/(N-1)` spacing).
   Relative and absolute tolerances apply to normalized phase coordinates.
-  Diagnostics include sampled/endpoint energy drift scaled by characteristic
-  speed squared (not initial energy), and solver step counts/success. Solver
+  Integration returns solver step counts and success. Optional energy and
+  normalized drift calculations live in `orbit_library.diagnostics`. Solver
   failures return an unsuccessful diagnostic; callers must reject the data.
   Time-dependent parameters, rotating Monari bars, custom/transformed force
   models are rejected. Scientific projections remain a separate concern.
@@ -191,10 +191,11 @@
   reducers and returns a mass-scale-to-`OrbitLibrary` mapping. Each requested
   scale is reduced from scaled samples before those samples are released;
   no velocity-count rebinning approximation or second integration is used.
-  Stable bundle IDs determine per-orbit keys via `fold_in`, also for subsets.
+  Sampling is deterministic. Reducers can use `trajectory.time_weights` for
+  trapezoidal averaging.
   Selected base-mass trajectories can be saved separately as NPZ files with
   JSON metadata (units, actual potential/parameters/constants, fingerprint,
-  initial state, reference clock, key, integration settings/diagnostics).
+  initial state, reference clock, sampling convention, integration settings/diagnostics).
   Libraries hold only `TrajectoryReference` records and their own
   `potential_mass_scale`. Existing files are not overwritten. Failed orbits
   and nonfinite contributions raise `OrbitIntegrationError`. This does not
@@ -580,7 +581,7 @@
   scientific-input hashes. The
   submitted user profile and source path remain transient. Each manifest
   records software versions, Git state, Python/platform/host context,
-  scheduler identifiers, logfile location, and orbit random-seed state.
+  scheduler identifiers and logfile location.
 - Exactly one coordinating TNT process may write a given output directory.
   Parallel workers may calculate models, but only the coordinator may update
   shared repository or checkpoint files. Scientific input files must not be
@@ -621,9 +622,7 @@
   their configured file references, all `numerics_settings`, orbit-library
   settings, and weight-solver settings. `which_chi2` must be finite for every
   successful historical model, and the required potential parameter columns
-  must exist. Negative configured orbit seeds are valid for fresh and
-  continued runs; changing the configured seed between runs remains
-  incompatible. Complete unit-bearing compatibility fields are compared by
+  must exist. Complete unit-bearing compatibility fields are compared by
   physical value on demand, so equivalent declarations such as `1 kpc` and
   `1000 pc` compare equal without an eager configuration-wide traversal.
   Comparison is exact, not tolerance-based, by design: the question this
@@ -646,8 +645,6 @@
   identity or modifying model-search state. It cannot run in
   `Configuration.read()` because the selected chi-square and model-table
   schema checks require the previous search state.
-- A negative seed is recorded as `pending_generation` in the run manifest;
-  the execution phase must update the effective seed.
 - The user profile must define the physical system, dynamically named
   potential components and parameters, input directory, and output directory.
 - TNT user profiles generally use snake-case type identifiers and field names.
@@ -1161,8 +1158,14 @@
   `mge_settings.projected_mass_quad_order` are positive fixed Gauss-Legendre
   quadrature orders for intrinsic spherical-grid and projected pixel
   integration, respectively. The packaged defaults are both 10.
-- `SphericalGrid` is defined in `tnt.spatial_binnings`. Runtime coordinate
-  conversion uses the angular-to-physical direction.
+- `mge_settings.intrinsic_mass_grid` holds the resume-critical bin counts
+  `n_r`, `n_theta` and `n_phi` (defaults 10, 6 and 6). YAML requires positive
+  integers with `n_r >= 3`. `tnt.spatial_binnings.SphericalGrid` requires radial
+  bounds and a quadrature order. The model pipeline still needs to pass
+  these counts and `intrinsic_mass_quad_order` to the constructor.
+  `Deprojected3DMGE.spherical_mass_grid(grid)` already computes masses in
+  one octant using analytic radial integration and quadrature in cos(θ) and φ.
+- Runtime coordinate conversion uses the angular-to-physical direction.
 - Process-wide JAX precision, shared comparison tolerances, and
   constraint-error floors belong under `numerics_settings`.
   `jax_enable_x64` defaults to `true`. Importing `tnt` establishes that
@@ -1180,8 +1183,7 @@
   floors of `1e-8` and `1e-16`, respectively.
 - Orbit-library radial limits are galaxy-specific and therefore have no
   package-wide defaults; the user configuration must provide them.
-- A negative `orbit_library_settings.random_seed` requests a generated seed.
-  Zero or a positive integer is an explicit seed for a reproducible run.
+- Orbit integration samples times deterministically and takes no seed.
 - Mutually exclusive chi-squared threshold representations use tagged
   `{mode, value}` objects rather than competing keys. The generator's
   `delta_chi2_threshold` accepts `absolute` or

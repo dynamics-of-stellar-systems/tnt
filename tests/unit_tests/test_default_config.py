@@ -13,10 +13,10 @@ def test_default_config_is_packaged() -> None:
     assert "orbit_library_settings:" in config_text
     assert '  H: {value: 70.0, unit: "km / (s Mpc)"}' in config_text
     assert "units:" in config_text
-    assert (
-        "mge_settings:\n  intrinsic_mass_quad_order: 10\n"
-        "  projected_mass_quad_order: 10"
-    ) in config_text
+    mge = yaml.safe_load(config_text)["mge_settings"]
+    assert mge["intrinsic_mass_grid"] == {"n_r": 10, "n_theta": 6, "n_phi": 6}
+    assert mge["intrinsic_mass_quad_order"] == 10
+    assert mge["projected_mass_quad_order"] == 10
     assert "numerics_settings:" in config_text
     assert "  jax_enable_x64: true" in config_text
     assert (
@@ -53,7 +53,9 @@ def test_default_config_is_packaged() -> None:
     assert "    cache: true" in config_text
     assert "    write_component_weights: false" in config_text
     assert '    velocity_dispersion_method: "gaussian_fit"' in config_text
-    assert "  random_seed: -1" in config_text
+    orbit = yaml.safe_load(config_text)["orbit_library_settings"]
+    assert orbit["tolerance"] == 1e-9
+    assert "random_seed" not in orbit
     assert "    delta_chi2_threshold:" in config_text
     assert '      mode: "fraction_of_sqrt_2n_observations"' in config_text
     assert "    minimum_delta_chi2:" in config_text
