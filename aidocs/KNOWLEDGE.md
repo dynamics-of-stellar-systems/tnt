@@ -94,17 +94,16 @@
   execution.
 - `tnt/orbit_library/` keeps the abstract `AbstractOrbitSampler`/
   `AbstractOrbitDithering` contracts and the
-  `build_orbit_sampler`/`build_orbit_dithering`/`generate_ics` entry points
+  `build_orbit_sampler`/`build_orbit_dithering` entry points
   in `base.py`; retained/transient data contracts in `data.py`; single-orbit
   Dopri8 integration in `integration.py`; bounded-memory reduction and optional
   trajectory output in `library.py`; equipotential-search and launch-point
   numerics shared across
   samplers in `common.py`; and one concrete `AbstractOrbitSampler` per
   sibling module (`stationary_grid.py`, `xz_grid_from_origin.py`,
-  `xz_grid_from_boundary.py`). `AbstractOrbitSampler.generate_ics` takes an
-  already-built `galax` potential, not a `tnt.potential.Potential`; the
-  module-level `generate_ics` in `base.py` is the one place a unit system
-  is needed, to build that `galax` potential once.
+  `xz_grid_from_boundary.py`). `sampler.generate_initial_conditions(potential)`
+  takes a built Galax potential. Use `Potential.to_galax(unit_system)` when
+  starting from a TNT potential.
 
 ## Orbit start-space sampling
 
@@ -159,12 +158,10 @@
 - `build_orbit_sampler` and `build_orbit_dithering` now construct runtime
   objects from the existing configuration schema. Only `n_dither=1` is
   implemented; larger cubic dithering is rejected at construction.
-  `XZGridFromBoundaryOrbitSampler.generate_initial_conditions` retains each
-  shell's DYNAMITE refined clock, including an inner search on inward-
-  propagated irregular shells. The array-only `generate_ics` retains its
-  existing sampling-only behavior. Stationary/origin typed launch generation
-  requires explicit reference clocks on the same energy grid; no independent
-  launch-radius fallback is used.
+  `EnergyShellOrbitSampler` constructs the common logarithmic radial grid,
+  x-axis energies and reference periods for all three grid samplers.
+  `generate_initial_conditions(potential)` returns one period per launch.
+  The refined tube-boundary timescale is private to the boundary search.
 
 - The orbit-integration work starts with a storage-contract change:
   `tnt.orbit_library.data.OrbitLibrary` holds named per-bundle contributions,
@@ -245,7 +242,7 @@
   (bracket actually contains a sign change, solver converged, residual
   within `1e-7` relative to the potential swing across the bracket, rather
   than the absolute shell energy) that each sampler's
-  `generate_ics` aggregates and raises `EquipotentialSearchError` on,
+  `generate_initial_conditions` aggregates and raises `EquipotentialSearchError` on,
   eagerly -- orbit sampling isn't part of the differentiable
   `Potential.build_with_validity` contract, so there is no traced flag to
   thread through instead.

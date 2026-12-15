@@ -1,14 +1,14 @@
 # Orbit integration follow-ups
 
-Updated: 2026-10-16.
+Updated: 2026-12-15.
 
 ## Agreed scope and present state
 
 - Use Diffrax `Dopri8`; numerical equivalence to DYNAMITE's DOP853 is a
   convergence question, not an assumption of identical adaptive steps.
-- Default duration is 200 DYNAMITE reference periods. The refined
-  tube-boundary clock is shared by populations on the same energy shell;
-  it is not each orbit's measured recurrence period.
+- Default duration is 200 reference periods. All energy-shell samplers use
+  the circular period at the shell's x-axis radius. Only the boundary search
+  uses the refined tube-boundary timescale internally.
 - Support `n_dither=1` for this first implementation. Larger bundles are
   explicitly rejected until their sampling and averaging are implemented.
 - Retain per-bundle contributions and diagnostics. Save selected trajectories

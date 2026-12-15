@@ -1,7 +1,6 @@
 """Dopri8 integration of a single static-potential orbit.
 
-The reference period is supplied explicitly. It is DYNAMITE's energy-shell
-clock, not a period measured from the orbit being integrated. Neither file
+The caller supplies the reference period for each launch. Neither file
 I/O nor observational projection belongs in this numerical kernel.
 """
 

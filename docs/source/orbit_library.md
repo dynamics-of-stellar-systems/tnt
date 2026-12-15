@@ -27,22 +27,23 @@ Accuracy is resume-critical. When resuming a model set whose configuration
 inherited the former `1e-5` default, explicitly retain that value; changing
 the resolved accuracy requires a separate model set.
 
-The solve covers `orbital_periods * reference_period`. The caller supplies
-the clock explicitly; it is not estimated from an individual launch radius.
-The reference convention is DYNAMITE's refined tube-boundary clock per energy
-shell, shared across stationary and tube populations. A reference period is
-not a measured recurrence period for a general triaxial orbit.
+The solve covers `orbital_periods * reference_period`. All three grid samplers
+derive from `EnergyShellOrbitSampler`. For each logarithmically spaced shell
+radius `r`, they use the energy `Phi(r, 0, 0)` and the circular reference
+period `2 pi sqrt(r / |a_x(r, 0, 0)|)`. This period sets a common timescale
+for every launch on the shell. A triaxial orbit need not recur after one
+reference period.
 
-`XZGridFromBoundaryOrbitSampler.generate_initial_conditions(potential)`
-returns those clocks alongside the launches. On inward-propagated irregular
-shells it still performs the inner search needed for each shell's clock;
-outer boundary searches remain skipped. The older `generate_ics` array-only
-API retains its sampling behavior and does not request those extra clocks.
-
-The stationary and origin samplers' `generate_initial_conditions` require an
-explicit unitful `reference_periods` vector of shape `(nE,)`, on the same energy
-grid. For example, take every `nI2*nI3`-th period from the boundary population's
-per-bundle clocks. They never silently substitute their launch-radius periods.
+Call `starts = sampler.generate_initial_conditions(potential)` to obtain unitful
+positions, velocities, reference periods and bundle IDs. The sampler computes
+its own periods, so callers should remove the former `reference_periods`
+argument. If you have a TNT `Potential`, first convert it with
+`potential.to_galax(unit_system)`. For unwrapped coordinates of the single
+member in each bundle, use `starts.positions.ustrip("kpc")[:, 0]` and
+`starts.velocities.ustrip("kpc/Myr")[:, 0]` on the returned object.
+The boundary sampler still refines its internal search timescale at the inner
+tube boundary. Its exported integration durations therefore differ from those
+computed with the earlier refined boundary periods.
 
 Sampling follows DYNAMITE: for `N` samples and duration `D`, sample spacing is
 `D/(N+4)` and the first sample is at `(1+u)` spacings, with `u` drawn from the
@@ -213,7 +214,7 @@ they remain individually identified diagnostic artifacts.
 
 ## Orbit samplers
 
-Every sampler shares the same fields: `rmin`/`rmax` (an explicit length
+The three energy-shell samplers share `rmin`/`rmax` (an explicit length
 `Quantity` pair bounding a logarithmic grid of `nE` energy shells, each
 shell's energy read off the potential along the `+x` axis), and `nI2`/`nI3`,
 two further grid dimensions whose meaning depends on the sampler (below).
@@ -223,7 +224,7 @@ match DYNAMITE's own (`orbitstart_f.f90`'s `nEner`/`nI2`/`nI3`) exactly:
 non-energy dimension -- a second angle for `StationaryGrid`, a radial
 count for the two `(x, z)`-plane samplers.
 
-All samplers require `0 < rmin < rmax` and positive grid counts.
+Energy-shell samplers require `0 < rmin < rmax` and positive grid counts.
 `XZGridFromBoundary` additionally requires `nI2 >= 4`; the simpler
 samplers support a single angular row.
 
@@ -339,8 +340,8 @@ Already-binned velocity contributions cannot be generically mass-rescaled.
 scales must be calculated while the temporary trajectories remain available.
 Any future histogram rebinning approximation needs its own explicit contract.
 
-- **`StationaryGrid`, `XZGridFromOrigin`, `XZGridFromBoundary`**: `generate_ics`
-  and `n_bundles` both work, producing bundle-centre initial conditions from
+- **`StationaryGrid`, `XZGridFromOrigin`, `XZGridFromBoundary`**:
+  `generate_initial_conditions` and `n_bundles` both work, producing bundle-centre initial conditions from
   an already-built `galax` potential. Configuration validation
   (`_validate_orbit_sampler`) checks this same schema.
 - **Builders**: `build_orbit_sampler` consumes the same validated configuration

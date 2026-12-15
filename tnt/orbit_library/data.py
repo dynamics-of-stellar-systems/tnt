@@ -74,7 +74,7 @@ class OrbitTrajectory(eqx.Module):
 
 
 class OrbitInitialConditions(eqx.Module):
-    """Launch coordinates and explicit DYNAMITE reference clocks.
+    """Launch coordinates and sampler-provided reference periods.
 
     Positions/velocities have shape ``(n_bundles, 1, 3)`` and
     reference periods ``(n_bundles, 1)``. The size-one member axis is

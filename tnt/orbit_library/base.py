@@ -11,20 +11,19 @@ composite types.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import equinox as eqx
 import galax.potential as gp
+import jax
 import jax.numpy as jnp
-from unxt import AbstractUnitSystem, Quantity
+from unxt import Quantity
 
+from tnt.orbit_library.common import _circular_period, _potential_at
 from tnt.orbit_library.data import OrbitInitialConditions
 from tnt.orbit_library.integration import require_static_potential
 from tnt.units import reference_unit
-from tnt.validation import _integer
-
-if TYPE_CHECKING:
-    from tnt.potential import Potential
+from tnt.validation import _integer, _positive_integer
 
 
 class AbstractOrbitSampler(eqx.Module):
@@ -48,18 +47,27 @@ class AbstractOrbitSampler(eqx.Module):
     _type: ClassVar[str]
     _add_reverse_copies: ClassVar[bool]
 
-    def __check_init__(self) -> None:
-        """Enforce every sampler's shared `0 < rmin < rmax` radial domain.
+    def n_bundles(self) -> int:
+        """Total number of orbit bundles this scheme produces."""
+        raise NotImplementedError
 
-        Runs on construction regardless of how a sampler is built --
-        `_validate_orbit_sampler` enforces the same domain at the
-        configuration boundary, but a sampler built directly (e.g. in a
-        test, or once `build_orbit_sampler` exists and is called with
-        already-resolved values) does not go through that check. `rmin`
-        sets the logarithmic energy-grid lower bound, and also the radial
-        floor for the two `(x, z)` samplers. This check rejects zero or
-        negative values before logarithms can produce non-finite radii.
-        """
+    def generate_initial_conditions(
+        self, potential: gp.AbstractPotential
+    ) -> OrbitInitialConditions:
+        """Return unitful launches and one reference period per orbit."""
+        raise NotImplementedError
+
+
+class EnergyShellOrbitSampler(AbstractOrbitSampler):
+    """Populate logarithmic x-axis energy shells in shell-major order."""
+
+    rmin: Quantity
+    rmax: Quantity
+    nE: int
+    nI2: int
+    nI3: int
+
+    def __check_init__(self) -> None:
         length_unit = reference_unit("length")
         rmin = self.rmin.ustrip(length_unit)
         rmax = self.rmax.ustrip(length_unit)
@@ -67,55 +75,52 @@ class AbstractOrbitSampler(eqx.Module):
             raise ValueError(
                 f"rmin ({self.rmin}) must be positive and less than rmax ({self.rmax})."
             )
+        for name in ("nE", "nI2", "nI3"):
+            _positive_integer(getattr(self, name), name)
 
     def n_bundles(self) -> int:
-        """Total number of orbit bundles this scheme produces."""
-        raise NotImplementedError
+        return self.nE * self.nI2 * self.nI3
 
-    def generate_ics(self, potential: gp.AbstractPotential) -> jnp.ndarray:
-        """Generate every bundle's initial conditions.
-
-        Args:
-            potential: The already-built `galax` potential orbits will be
-                integrated in (the module-level `generate_ics` below builds
-                this from a `tnt.potential.Potential` and a unit system) --
-                initial conditions (e.g. energies, turning points) generally
-                depend on its shape.
-
-        Returns:
-            A `(self.n_bundles(), 6)` array of phase-space bundle-centre
-            initial conditions `(x, y, z, vx, vy, vz)`. Dithering each
-            bundle into several closely-spaced orbits
-            (`AbstractOrbitDithering`) is a separate, not-yet-implemented
-            concern -- see that class's docstring.
-        """
-        raise NotImplementedError
-
-    def generate_initial_conditions(
-        self, potential: gp.AbstractPotential, *, reference_periods: Quantity
-    ) -> OrbitInitialConditions:
-        """Generate launches with explicit, shared energy-shell clocks.
-
-        Stationary/origin samplers require supplied clocks, normally the
-        boundary sampler's DYNAMITE periods on the same energy grid. No
-        independent launch-radius period or silent fallback is introduced.
-        """
-        require_static_potential(potential)
-        return self._with_reference_periods(
-            potential, self.generate_ics(potential), reference_periods
+    def _shell_radii(self, potential: gp.AbstractPotential) -> jnp.ndarray:
+        unit = potential.units["length"]
+        return 10.0 ** jnp.linspace(
+            jnp.log10(self.rmin.ustrip(unit)),
+            jnp.log10(self.rmax.ustrip(unit)),
+            self.nE,
         )
 
-    def _with_reference_periods(
-        self, potential: gp.AbstractPotential, ics: jnp.ndarray,
-        reference_periods: Quantity,
+    def _populate_shells(
+        self,
+        potential: gp.AbstractPotential,
+        r_grid: jnp.ndarray,
+        energies: jnp.ndarray,
+        theta_grid: jnp.ndarray,
+        t0: Quantity,
+    ) -> jnp.ndarray:
+        """Return nI2 × nI3 phase-space rows per shell in potential units."""
+        raise NotImplementedError
+
+    def _launches(
+        self, potential: gp.AbstractPotential, radii: jnp.ndarray, t0: Quantity
+    ) -> jnp.ndarray:
+        points = jnp.stack(
+            [radii, jnp.zeros_like(radii), jnp.zeros_like(radii)], axis=-1
+        )
+        energies = jax.vmap(lambda pos: _potential_at(potential, pos, t0))(points)
+        theta = (jnp.arange(self.nI2) + 0.5) * (jnp.pi / 2) / self.nI2
+        return self._populate_shells(potential, radii, energies, theta, t0)
+
+    def generate_initial_conditions(
+        self, potential: gp.AbstractPotential
     ) -> OrbitInitialConditions:
-        periods = reference_periods.ustrip(potential.units["time"])
-        if periods.shape != (self.nE,):
-            raise ValueError(
-                "Supply one reference period per energy shell, shape (nE,)."
-            )
+        """Use the circular period at each shell's x-axis radius for all its starts."""
+        require_static_potential(potential)
+        t0 = Quantity(0.0, potential.units["time"])
+        radii = self._shell_radii(potential)
+        periods = jax.vmap(lambda r: _circular_period(potential, r, t0))(radii)
         if not bool(jnp.all(jnp.isfinite(periods) & (periods > 0))):
             raise ValueError("Reference periods must be finite and positive.")
+        ics = self._launches(potential, radii, t0)
         periods = jnp.repeat(periods, self.nI2 * self.nI3)[:, None]
         return OrbitInitialConditions(
             positions=Quantity(ics[:, None, :3], potential.units["length"]),
@@ -175,15 +180,19 @@ def build_orbit_sampler(
     settings = orbit_library_settings["orbit_sampler"]
     _validate_orbit_sampler(settings, "orbit_library_settings.orbit_sampler")
     sampler_types = {
-        cls._type: cls for cls in (
-            StationaryGridOrbitSampler, XZGridFromOriginOrbitSampler,
+        cls._type: cls
+        for cls in (
+            StationaryGridOrbitSampler,
+            XZGridFromOriginOrbitSampler,
             XZGridFromBoundaryOrbitSampler,
         )
     }
     return sampler_types[settings["type"]](
         rmin=declared_quantity(settings["rmin"], "length", "orbit_sampler.rmin"),
         rmax=declared_quantity(settings["rmax"], "length", "orbit_sampler.rmax"),
-        nE=settings["nE"], nI2=settings["nI2"], nI3=settings["nI3"],
+        nE=settings["nE"],
+        nI2=settings["nI2"],
+        nI3=settings["nI3"],
     )
 
 
@@ -198,22 +207,3 @@ def build_orbit_dithering(
     settings = orbit_library_settings["dithering"]
     _validate_dithering(settings, "orbit_library_settings.dithering")
     return CubicOrbitDithering(n_dither=settings["n_dither"])
-
-
-def generate_ics(
-    potential: Potential,
-    unit_system: AbstractUnitSystem,
-    orbit_sampler: AbstractOrbitSampler,
-) -> jnp.ndarray:
-    """Generate an orbit sampler's bundle-centre initial conditions in one
-    `Potential`.
-
-    A free function, not a `Potential` method -- like
-    `raw_potential_parameters` in `tnt.potential.core`, this needs
-    config-level context (`unit_system`) beyond the potential's own
-    identity. Builds the `galax` potential (`potential.to_galax(unit_system)`)
-    once and hands it to `orbit_sampler.generate_ics` -- the one place
-    `unit_system` is needed at all; `AbstractOrbitSampler.generate_ics`
-    itself only ever takes the already-built `galax` potential.
-    """
-    return orbit_sampler.generate_ics(potential.to_galax(unit_system))

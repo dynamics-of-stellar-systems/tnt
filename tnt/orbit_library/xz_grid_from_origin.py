@@ -25,12 +25,11 @@ import jax
 import jax.numpy as jnp
 from unxt import Quantity
 
-from tnt.orbit_library.base import AbstractOrbitSampler
+from tnt.orbit_library.base import EnergyShellOrbitSampler
 from tnt.orbit_library.common import (
     _R_FLOOR_FACTOR,
     EquipotentialSearchError,
     _equipotential_radius,
-    _potential_at,
     _xz_direction,
     _xz_orbit_ic,
 )
@@ -80,7 +79,7 @@ def _single_shell_ics(
     return ics, jnp.all(valid)
 
 
-class XZGridFromOriginOrbitSampler(AbstractOrbitSampler):
+class XZGridFromOriginOrbitSampler(EnergyShellOrbitSampler):
     """A regular `(x, z)`-plane start space only: `nE * nI2 * nI3` orbits.
 
     `nE` energy shells between `rmin`/`rmax` (converted to the resolved
@@ -102,31 +101,16 @@ class XZGridFromOriginOrbitSampler(AbstractOrbitSampler):
     # for a time-independent potential (not generally true for a rotating
     # pattern speed, not yet supported here).
     _add_reverse_copies: ClassVar[bool] = True
-    rmin: Quantity
-    rmax: Quantity
-    nE: int
-    nI2: int
-    nI3: int
 
-    def n_bundles(self) -> int:
-        return self.nE * self.nI2 * self.nI3
-
-    def generate_ics(self, potential: gp.AbstractPotential) -> jnp.ndarray:
-        t0 = Quantity(0.0, potential.units["time"])
-        length_unit = potential.units["length"]
-        rmin_val = self.rmin.ustrip(length_unit)
-        rmax_val = self.rmax.ustrip(length_unit)
-        r_floor = rmin_val * _R_FLOOR_FACTOR
-
-        r_grid = 10.0 ** jnp.linspace(jnp.log10(rmin_val), jnp.log10(rmax_val), self.nE)
-        x_axis_points = jnp.stack(
-            [r_grid, jnp.zeros_like(r_grid), jnp.zeros_like(r_grid)], axis=-1
-        )
-        energies = jax.vmap(lambda pos: _potential_at(potential, pos, t0))(
-            x_axis_points
-        )
-
-        theta_grid = (jnp.arange(self.nI2) + 0.5) * (jnp.pi / 2) / self.nI2
+    def _populate_shells(
+        self,
+        potential: gp.AbstractPotential,
+        r_grid: jnp.ndarray,
+        energies: jnp.ndarray,
+        theta_grid: jnp.ndarray,
+        t0: Quantity,
+    ) -> jnp.ndarray:
+        r_floor = self.rmin.ustrip(potential.units["length"]) * _R_FLOOR_FACTOR
 
         ics, valid = jax.vmap(
             lambda e, r_ref: _single_shell_ics(

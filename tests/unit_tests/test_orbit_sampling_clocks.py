@@ -11,64 +11,91 @@ import pytest
 from unxt import Quantity
 
 from tnt.orbit_library import (
+    AbstractOrbitSampler,
     CubicOrbitDithering,
+    EnergyShellOrbitSampler,
     StationaryGridOrbitSampler,
     XZGridFromBoundaryOrbitSampler,
+    XZGridFromOriginOrbitSampler,
     build_orbit_dithering,
     build_orbit_sampler,
 )
 
 
-def test_stationary_starts_preserve_supplied_shell_clocks_and_units():
-    sampler = StationaryGridOrbitSampler(
-        rmin=Quantity(1.0, "kpc"), rmax=Quantity(5.0, "kpc"), nE=2, nI2=2, nI3=3
-    )
-    potential = gp.HarmonicOscillatorPotential(
-        omega=Quantity(1.0, "1/Myr"), units="galactic"
-    )
-    starts = sampler.generate_initial_conditions(
-        potential, reference_periods=Quantity([2e6, 3e6], "yr")
-    )
-    np.testing.assert_allclose(starts.reference_periods.ustrip("Myr")[:6, 0], 2.0)
-    np.testing.assert_allclose(starts.reference_periods.ustrip("Myr")[6:, 0], 3.0)
-    assert starts.positions.shape == (12, 1, 3)
-    assert bool(jnp.all(starts.velocities.ustrip("km/s") == 0))
-    with pytest.raises(TypeError, match="reference_periods"):
-        sampler.generate_initial_conditions(potential)
+def test_non_grid_sampler_needs_no_shell_configuration():
+    class SingleLaunch(AbstractOrbitSampler):
+        def n_bundles(self):
+            return 1
+
+    assert SingleLaunch().n_bundles() == 1
 
 
-def test_boundary_clock_uses_the_inner_tube_boundary_not_the_shell_radius():
-    potential = gp.TriaxialHernquistPotential(
-        m_tot=Quantity(1e11, "Msun"), r_s=Quantity(2.0, "kpc"),
-        q1=0.8, q2=0.6, units="galactic",
+@pytest.mark.parametrize("dimension", ["nE", "nI2", "nI3"])
+def test_shell_dimensions_must_be_positive(dimension):
+    shape = {"nE": 2, "nI2": 3, "nI3": 4}
+    shape[dimension] = 0
+    with pytest.raises(ValueError, match=dimension):
+        StationaryGridOrbitSampler(
+            rmin=Quantity(1.0, "kpc"), rmax=Quantity(5.0, "kpc"), **shape
+        )
+
+
+@pytest.mark.parametrize(
+    "kind", [StationaryGridOrbitSampler, XZGridFromOriginOrbitSampler]
+)
+def test_shell_periods_are_independent_of_launch_radius(kind):
+    sampler = kind(
+        rmin=Quantity(1000.0, "pc"), rmax=Quantity(4.0, "kpc"), nE=3, nI2=2, nI3=3
     )
-    sampler = XZGridFromBoundaryOrbitSampler(
-        rmin=Quantity(float(np.sqrt(15)), "kpc"), rmax=Quantity(30.0, "kpc"),
-        nE=1, nI2=4, nI3=3,
-    )
+    potential = gp.KeplerPotential(m_tot=Quantity(1e10, "Msun"), units="galactic")
     starts = sampler.generate_initial_conditions(potential)
-    radii = jnp.linalg.norm(starts.positions.ustrip("kpc")[:, 0], axis=-1)
-    last_theta_radii = radii.reshape(1, 4, 3)[0, -1]
-    # Recover the physical inner boundary from the two radial endpoint
-    # samples. This checks the exported clock against the actual launch grid.
-    f_first, f_last = 0.1 / 2.2, 2.1 / 2.2
-    boundary = (f_last * last_theta_radii[0] - f_first * last_theta_radii[-1]) / (
-        f_last - f_first
-    )
-    assert float(boundary) > float(sampler.rmin.ustrip("kpc")) * 1e-3
-    acceleration = potential.acceleration(
-        Quantity(jnp.array([boundary, 0.0, 0.0]), "kpc"), Quantity(0.0, "Myr")
-    ).ustrip("kpc/Myr2")[0]
-    expected_period = 2 * jnp.pi * jnp.sqrt(boundary / jnp.abs(acceleration))
+    # Kepler periods scale as r**1.5 on shells of radius 1, 2 and 4 kpc.
+    gm = (potential.constants["G"] * Quantity(1e10, "Msun")).ustrip("kpc3/Myr2")
+    expected = 2 * np.pi * np.sqrt(np.array([1.0, 2.0, 4.0]) ** 3 / gm)
     np.testing.assert_allclose(
-        starts.reference_periods.ustrip("Myr"), expected_period, rtol=1e-9
+        starts.reference_periods.ustrip("Myr")[:, 0], np.repeat(expected, 6), rtol=1e-10
     )
+    np.testing.assert_array_equal(starts.bundle_ids, np.arange(18))
+    assert starts.positions.shape == (18, 1, 3)
+    if kind is StationaryGridOrbitSampler:
+        assert bool(jnp.all(starts.velocities.ustrip("km/s") == 0))
+
+
+def test_all_samplers_share_the_x_axis_period_in_a_triaxial_potential():
+    potential = gp.TriaxialHernquistPotential(
+        m_tot=Quantity(1e11, "Msun"),
+        r_s=Quantity(2.0, "kpc"),
+        q1=0.8,
+        q2=0.6,
+        units="galactic",
+    )
+    radius = float(np.sqrt(15))
+    acceleration = potential.acceleration(
+        Quantity(jnp.array([radius, 0.0, 0.0]), "kpc"), Quantity(0.0, "Myr")
+    ).ustrip("kpc/Myr2")[0]
+    expected = 2 * jnp.pi * jnp.sqrt(radius / jnp.abs(acceleration))
+    for kind in (
+        StationaryGridOrbitSampler,
+        XZGridFromOriginOrbitSampler,
+        XZGridFromBoundaryOrbitSampler,
+    ):
+        sampler = kind(
+            rmin=Quantity(radius, "kpc"), rmax=Quantity(30.0, "kpc"), nE=1, nI2=4, nI3=3
+        )
+        assert isinstance(sampler, EnergyShellOrbitSampler)
+        starts = sampler.generate_initial_conditions(potential)
+        np.testing.assert_allclose(
+            starts.reference_periods.ustrip("Myr"), expected, rtol=1e-9
+        )
 
 
 def test_sampler_builders_consume_the_existing_configuration_schema():
     settings = {
         "orbit_sampler": {
-            "type": "StationaryGrid", "nE": 2, "nI2": 2, "nI3": 3,
+            "type": "StationaryGrid",
+            "nE": 2,
+            "nI2": 2,
+            "nI3": 3,
             "rmin": {"value": 1.0, "unit": "kpc"},
             "rmax": {"value": 5.0, "unit": "kpc"},
         },

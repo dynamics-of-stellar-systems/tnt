@@ -20,7 +20,7 @@ from unxt import Quantity
 class EquipotentialSearchError(Exception):
     """An equipotential or tube-boundary search failed numerically.
 
-    Raised eagerly by a sampler's own `generate_ics`, after aggregating
+    Raised by `generate_initial_conditions` after aggregating
     equipotential validity and, for the boundary sampler, inner/outer
     search validity. Physical irregularity can delegate to the origin
     grid; numerical search failure raises this exception. Orbit sampling

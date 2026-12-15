@@ -2,7 +2,7 @@
 
 Split across submodules by concern: `base` (the abstract
 `AbstractOrbitSampler`/`AbstractOrbitDithering` contracts, the dithering
-scheme(s), and the `build_orbit_sampler`/`build_orbit_dithering`/`generate_ics`
+scheme(s), and the `build_orbit_sampler`/`build_orbit_dithering`
 entry points), `data` (retained contributions and transient trajectories),
 `integration` (single-orbit Dopri8 solves), `library` (bounded-memory
 aggregation and optional trajectory files),
@@ -18,9 +18,9 @@ from tnt.orbit_library.base import (
     AbstractOrbitDithering,
     AbstractOrbitSampler,
     CubicOrbitDithering,
+    EnergyShellOrbitSampler,
     build_orbit_dithering,
     build_orbit_sampler,
-    generate_ics,
 )
 from tnt.orbit_library.data import (
     OrbitInitialConditions,
@@ -43,6 +43,7 @@ __all__ = [
     "AbstractOrbitDithering",
     "AbstractOrbitSampler",
     "CubicOrbitDithering",
+    "EnergyShellOrbitSampler",
     "OrbitInitialConditions",
     "OrbitIntegrationDiagnostics",
     "OrbitIntegrationError",
@@ -56,6 +57,5 @@ __all__ = [
     "build_orbit_dithering",
     "build_orbit_library",
     "build_orbit_sampler",
-    "generate_ics",
     "integrate_orbit",
 ]

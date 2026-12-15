@@ -30,7 +30,7 @@ numerical search validity is checked separately. Irregularity
 also isn't purely local to one shell: DYNAMITE's own global step
 (`orbitstart_f.f90:124-138`) marks every shell *inward* of the outermost
 irregular one irregular too, without running the boundary search for them
-at all. `generate_ics` mirrors this by walking shells outermost-to-innermost
+at all. The sampler mirrors this by walking shells outermost-to-innermost
 and, from the first locally irregular shell on, delegating directly to
 `xz_grid_from_origin._single_shell_ics` -- the same uniform-grid-to-the-
 centre procedure that sampler uses for every shell, reused here rather than
@@ -54,19 +54,16 @@ import jax.numpy as jnp
 import optimistix as optx
 from unxt import Quantity
 
-from tnt.orbit_library.base import AbstractOrbitSampler
+from tnt.orbit_library.base import EnergyShellOrbitSampler
 from tnt.orbit_library.common import (
     _R_FLOOR_FACTOR,
     EquipotentialSearchError,
     _circular_period,
     _equipotential_radius,
     _phase_space_derivs,
-    _potential_at,
     _xz_direction,
     _xz_orbit_ic,
 )
-from tnt.orbit_library.data import OrbitInitialConditions
-from tnt.orbit_library.integration import require_static_potential
 from tnt.orbit_library.xz_grid_from_origin import _single_shell_ics
 
 # `findtubeorbitwidth`'s own crossing-count cap is `intsteps = 400`
@@ -872,7 +869,7 @@ def _outer_tube_boundary(
     return boundmid_grid, notubes, search_valid | notubes
 
 
-class XZGridFromBoundaryOrbitSampler(AbstractOrbitSampler):
+class XZGridFromBoundaryOrbitSampler(EnergyShellOrbitSampler):
     """`(x, z)`-plane start space over `(E, theta)`, tube radii searched.
 
     Same `rmin`/`rmax`/`nE`/`nI2`/`nI3` fields and the same `nE * nI2 * nI3`
@@ -889,69 +886,27 @@ class XZGridFromBoundaryOrbitSampler(AbstractOrbitSampler):
     # Same free velocity-flip mirror as `XZGridFromOriginOrbitSampler` --
     # see that class's own field for the derivation and caveat.
     _add_reverse_copies: ClassVar[bool] = True
-    rmin: Quantity
-    rmax: Quantity
-    nE: int
-    nI2: int
-    nI3: int
 
     def __check_init__(self) -> None:
         """`orbitstart_f.f90`'s own `if (nI2 <= 3) stop "nI2 is smaller
         then 4"` -- the continuation search's own stages (`_inner_tube_
         boundary`'s x-axis step, second step, and the rest) need at least
         four theta rows to run at all. Equinox also calls
-        `AbstractOrbitSampler.__check_init__` independently for the shared
+        `EnergyShellOrbitSampler.__check_init__` independently for the shared
         `0 < rmin < rmax` check -- this does not repeat it.
         """
         if self.nI2 <= 3:
             raise ValueError("nI2 must be at least 4 for XZGridFromBoundary.")
 
-    def n_bundles(self) -> int:
-        return self.nE * self.nI2 * self.nI3
-
-    def generate_ics(self, potential: gp.AbstractPotential) -> jnp.ndarray:
-        return self._sample(potential, retain_periods=False)[0]
-
-    def generate_initial_conditions(
-        self, potential: gp.AbstractPotential, *,
-        reference_periods: Quantity | None = None,
-    ) -> OrbitInitialConditions:
-        """Retain DYNAMITE's refined boundary clock for every energy shell.
-
-        Inner boundary searches run even on inward-propagated irregular
-        shells when clocks are requested, as DYNAMITE computes each shell's
-        clock before replacing the sampling grid. Outer searches remain
-        skipped on those shells. Supplied clocks explicitly override this
-        calculation, permitting a shared clock across populations.
-        """
-        require_static_potential(potential)
-        if reference_periods is not None:
-            return super().generate_initial_conditions(
-                potential, reference_periods=reference_periods
-            )
-        ics, periods = self._sample(potential, retain_periods=True)
-        return self._with_reference_periods(
-            potential, ics, Quantity(periods, potential.units["time"])
-        )
-
-    def _sample(
-        self, potential: gp.AbstractPotential, *, retain_periods: bool
-    ) -> tuple[jnp.ndarray, jnp.ndarray]:
-        t0 = Quantity(0.0, potential.units["time"])
-        length_unit = potential.units["length"]
-        rmin_val = self.rmin.ustrip(length_unit)
-        rmax_val = self.rmax.ustrip(length_unit)
-        r_floor = rmin_val * _R_FLOOR_FACTOR
-
-        r_grid = 10.0 ** jnp.linspace(jnp.log10(rmin_val), jnp.log10(rmax_val), self.nE)
-        x_axis_points = jnp.stack(
-            [r_grid, jnp.zeros_like(r_grid), jnp.zeros_like(r_grid)], axis=-1
-        )
-        energies = jax.vmap(lambda pos: _potential_at(potential, pos, t0))(
-            x_axis_points
-        )
-
-        theta_grid = (jnp.arange(self.nI2) + 0.5) * (jnp.pi / 2) / self.nI2
+    def _populate_shells(
+        self,
+        potential: gp.AbstractPotential,
+        r_grid: jnp.ndarray,
+        energies: jnp.ndarray,
+        theta_grid: jnp.ndarray,
+        t0: Quantity,
+    ) -> jnp.ndarray:
+        r_floor = self.rmin.ustrip(potential.units["length"]) * _R_FLOOR_FACTOR
 
         # One energy shell's boundary search is independent of every
         # other's, but `jax.vmap`-ing this whole per-shell search is
@@ -1025,14 +980,12 @@ class XZGridFromBoundaryOrbitSampler(AbstractOrbitSampler):
                 boundmid_grid,
                 irregular_inner & ~notubes,
                 inner_valid & outer_search_valid,
-                outer_classify_time / _CLASSIFY_PERIODS,
             )
 
         frac = (jnp.arange(1, self.nI3 + 1) - 0.9) / (self.nI3 - 0.8)
 
         shell_rows: list[jnp.ndarray] = [None] * self.nE  # type: ignore[list-item]
         shell_valid: list[jnp.ndarray] = [None] * self.nE  # type: ignore[list-item]
-        periods: list[jnp.ndarray] = [jnp.asarray(jnp.nan)] * self.nE
 
         # Outermost -> innermost, stopping the boundary search the instant a
         # shell comes back locally irregular. That shell, and every one
@@ -1048,15 +1001,10 @@ class XZGridFromBoundaryOrbitSampler(AbstractOrbitSampler):
                 shell_rows[i], shell_valid[i] = _single_shell_ics(
                     potential, energy, theta_grid, r_floor, r_x_axis, t0, self.nI3
                 )
-                if retain_periods:
-                    *_, valid, _, classify_time = inner_shell(energy, r_x_axis)
-                    shell_valid[i] = shell_valid[i] & valid
-                    periods[i] = classify_time / _CLASSIFY_PERIODS
                 continue
-            boundin_grid, boundmid_grid, irregular, valid, period = per_shell(
+            boundin_grid, boundmid_grid, irregular, valid = per_shell(
                 energy, r_x_axis
             )
-            periods[i] = period
             shell_valid[i] = valid
             if bool(irregular):
                 shell_rows[i], delegated_valid = _single_shell_ics(
@@ -1083,4 +1031,4 @@ class XZGridFromBoundaryOrbitSampler(AbstractOrbitSampler):
                 "`_equipotential_radius` and `_minimize_tube_width` for "
                 "what each requires."
             )
-        return jnp.concatenate(shell_rows, axis=0), jnp.stack(periods)
+        return jnp.concatenate(shell_rows, axis=0)
